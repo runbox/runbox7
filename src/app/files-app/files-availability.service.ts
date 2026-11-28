@@ -4,9 +4,9 @@
 // This file is part of Runbox 7.
 //
 // Runbox 7 is free software: You can redistribute it and/or modify it
-// under the terms of the GNU General Public License as published by the
-// Free Software Foundation as published by the Free Software Foundation,
-// either version 3 of the License, or (at your option) any later version.
+// under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
 //
 // Runbox 7 is distributed in the hope that it will be useful,
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -19,7 +19,7 @@
 
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, ReplaySubject, of } from 'rxjs';
+import { Observable, ReplaySubject, Subscription, of } from 'rxjs';
 import { catchError, timeout } from 'rxjs/operators';
 
 // Capability gate for the native Files feature. The /rest/v1/files/* REST
@@ -35,6 +35,17 @@ import { catchError, timeout } from 'rxjs/operators';
 // ({status: "error", msg: "Not supported"}), so the probe must validate the
 // documented quota schema before saying "available" -- and must fail closed
 // (with a reason) on anything else.
+//
+// Audit round 4 (F3): validation must be type-strict. The OpenAPI contract
+// declares used/quota as `type: integer`, so strings ('0'), booleans and
+// null must be REJECTED without Number() coercion -- coercion turns garbage
+// ({used: null} -> 0) into a false "available" verdict.
+// Quota semantics against the contract:
+//  * quota <= 0: no Runbox plan has a zero/negative byte quota, so such an
+//    answer means the endpoint is NOT serving the contract -> not available.
+//  * used > quota: a legitimate state (plans shrink; mail+files share the
+//    quota). A backend answering it IS capable -- refusing capability here
+//    would lock users out of the very UI that lets them free up space.
 export type CapabilityState = 'unknown' | 'available' | 'unavailable';
 
 @Injectable({ providedIn: 'root' })
@@ -45,6 +56,10 @@ export class FilesAvailabilityService {
     // In-flight (or cached-for-this-state) probe shared by all consumers so
     // exactly one request is ever made per capability decision.
     private pending: ReplaySubject<boolean> = null;
+    // The HTTP chain behind `pending`, kept so expire() can CANCEL it, and
+    // a settled flag so a probe is never completed twice.
+    private pendingSub: Subscription = null;
+    private pendingSettled = false;
 
     constructor(
         private http: HttpClient,
@@ -69,10 +84,27 @@ export class FilesAvailabilityService {
      * The next consumer re-probes; until then nothing native activates. This
      * is what keeps auth transitions honest: a capability learned in one
      * session must not survive into another.
+     *
+     * Audit round 4 (F4): an in-flight probe must DIE, not linger. expire()
+     * cancels the HTTP chain AND settles every subscriber of the obsolete
+     * probe deterministically with `false` (the fail-closed value), so no
+     * consumer -- least of all a router guard -- can hang forever waiting
+     * for a response that will now never be believed.
      */
     expire(): void {
+        const stale = this.pending;
+        const staleWasSettled = this.pendingSettled;
         this.pending = null;
+        this.pendingSub?.unsubscribe();
+        this.pendingSub = null;
+        this.pendingSettled = false;
         this._state = 'unknown';
+        if (stale && !staleWasSettled) {
+            // Complete exactly once; anyone still listening gets the safe
+            // answer instead of an observable that never emits.
+            stale.next(false);
+            stale.complete();
+        }
     }
 
     /**
@@ -93,8 +125,9 @@ export class FilesAvailabilityService {
         }
         const shared = new ReplaySubject<boolean>(1);
         this.pending = shared;
+        this.pendingSettled = false;
         try {
-            this.http.get('/rest/v1/files/quota').pipe(
+            this.pendingSub = this.http.get('/rest/v1/files/quota').pipe(
                 // A backend that accepts the connection but never answers
                 // must not leave consumers (or the router guard) hanging.
                 timeout(10000),
@@ -122,10 +155,10 @@ export class FilesAvailabilityService {
     }
 
     /**
-     * Strict schema check for the quota answer. The documented envelope is
-     * { status: 'success', result: { used, quota } }; an HTTP-200 error
-     * envelope, a bare quota object with missing/non-finite/negative/
-     * used>quota fields, or any other shape must NOT count as proof.
+     * Strict schema check for the quota answer: exactly the documented
+     * { status: 'success', result: { used, quota } } envelope with genuine
+     * (integer) numbers -- no coercion of strings/booleans/null, no
+     * top-level shortcut shape, no non-finite values.
      */
     isQuotaResult(response: any): boolean {
         if (!response || typeof response !== 'object') {
@@ -134,24 +167,34 @@ export class FilesAvailabilityService {
         if (response.status !== 'success') {
             return false;
         }
-        const result = response.result ? response.result : response;
-        const used = Number(result.used);
-        const quota = Number(result.quota);
-        if (!Number.isFinite(used) || !Number.isFinite(quota)) {
+        const result = response.result;
+        if (!result || typeof result !== 'object') {
             return false;
         }
-        if (quota <= 0 || used < 0 || used > quota) {
+        const used: unknown = result.used;
+        const quota: unknown = result.quota;
+        if (typeof used !== 'number' || typeof quota !== 'number') {
             return false;
         }
+        if (!Number.isInteger(used) || !Number.isInteger(quota)) {
+            return false;
+        }
+        if (quota <= 0 || used < 0) {
+            return false;
+        }
+        // used > quota is deliberately NOT rejected: over-quota is a real,
+        // contract-valid state (see header comment).
         return true;
     }
 
     private _settle(shared: ReplaySubject<boolean>, available: boolean): void {
         // Only commit a verdict if this subject is still the current probe
-        // (a concurrent expire() must be able to invalidate it).
-        if (this.pending !== shared) {
+        // AND has not settled yet (a concurrent expire() must be able to
+        // invalidate it, and nothing may complete a subject twice).
+        if (this.pending !== shared || this.pendingSettled) {
             return;
         }
+        this.pendingSettled = true;
         this._state = available ? 'available' : 'unavailable';
         shared.next(available);
         shared.complete();
