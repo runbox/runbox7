@@ -21,6 +21,11 @@
     This file is too large to preview in the browser. You can download it instead.
   </div>
 
+  <div *ngIf="contentMismatch" id="previewContentMismatch" class="previewUnsupported">
+    The contents of this file do not match what its name suggests, so no preview is shown.
+    You can download it instead.
+  </div>
+
   <div *ngIf="kind === 'none'" class="previewUnsupported">
     No in-browser preview is available for this file type. You can download it instead.
   </div>

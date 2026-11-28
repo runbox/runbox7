@@ -25,6 +25,7 @@ import { MatLegacyDialogRef as MatDialogRef,
 
 import { FileStorageService } from './files-storage.service';
 import { FileEntry, formatBytes, previewKindFor } from './files.model';
+import { SNIFF_SAMPLE_BYTES, validatePreviewContent } from './files-content-validation';
 
 // Hard caps applied *before* fetching, so a preview never pulls down an entire
 // arbitrarily-large file just to render a thumbnail or a text snippet.
@@ -47,6 +48,10 @@ export class FilePreviewDialogComponent implements OnInit, OnDestroy {
     safeUrl: SafeResourceUrl = null;
     textContent: string = null;
     truncated = false;
+    // Audit finding 4: the response arrived within the documented limits but
+    // its BYTES do not match what the file claims (e.g. a `x.txt` holding
+    // arbitrary binary). Rendering is refused; download stays offered.
+    contentMismatch = false;
 
     private objectUrl: string = null;
     private subscription: Subscription = null;
@@ -82,32 +87,41 @@ export class FilePreviewDialogComponent implements OnInit, OnDestroy {
                     return;
                 }
                 this.loading = false;
-                // The server may ignore Range; still treat "hit the cap" as
-                // truncation and cap the decoded text ourselves regardless.
-                const hitCap = blob.size >= this.byteCap();
-                if (this.kind === 'text') {
-                    blob.text().then((text) => {
-                        if (this.destroyed) {
-                            return;
-                        }
-                        this.truncated = hitCap || text.length > MAX_TEXT_PREVIEW_CHARS;
-                        this.textContent = text.substring(0, MAX_TEXT_PREVIEW_CHARS);
-                        // Blob.text() resolves outside Angular's zone, so trigger
-                        // change detection manually once the contents arrive.
-                        this.cdr.detectChanges();
-                    }, () => {
-                        if (this.destroyed) {
-                            return;
-                        }
-                        this.error = 'Could not read the file contents';
-                        this.cdr.detectChanges();
-                    });
-                } else {
-                    // previewed content is never executed: images render through
-                    // an <img> element and PDFs through a fully sandboxed frame
-                    this.objectUrl = URL.createObjectURL(blob);
-                    this.safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(this.objectUrl);
+                if (blob.size > this.byteCap()) {
+                    // A compliant (or Range-capable) backend stops at the
+                    // cap. If it sent MORE than the documented preview
+                    // budget, refuse to render the oversized response rather
+                    // than trusting it into the view.
+                    this.tooLarge = true;
+                    return;
                 }
+                const hitCap = blob.size >= this.byteCap();
+                // Audit finding 4: never trust the filename or the response
+                // status alone -- sniff the leading bytes before drawing
+                // anything. blob.type is only what the server CLAIMED; the
+                // verdict is decided by the bytes themselves.
+                blob.slice(0, SNIFF_SAMPLE_BYTES).arrayBuffer().then((buffer) => {
+                    if (this.destroyed) {
+                        return;
+                    }
+                    // kind === 'none' never reaches validation (no fetch),
+                    // so the cast to the validated-kind union is safe here.
+                    const verdict = validatePreviewContent(
+                        this.kind as 'text' | 'image' | 'pdf',
+                        blob.type || null, new Uint8Array(buffer));
+                    if (verdict === null) {
+                        this.contentMismatch = true;
+                        this.cdr.detectChanges();
+                        return;
+                    }
+                    this.render(blob, hitCap);
+                }, () => {
+                    if (this.destroyed) {
+                        return;
+                    }
+                    this.contentMismatch = true;
+                    this.cdr.detectChanges();
+                });
             },
             error: () => {
                 if (this.destroyed) {
@@ -117,6 +131,32 @@ export class FilePreviewDialogComponent implements OnInit, OnDestroy {
                 this.error = 'Could not load the file for preview';
             },
         });
+    }
+
+    private render(blob: Blob, hitCap: boolean): void {
+        if (this.kind === 'text') {
+            blob.text().then((text) => {
+                if (this.destroyed) {
+                    return;
+                }
+                this.truncated = hitCap || text.length > MAX_TEXT_PREVIEW_CHARS;
+                this.textContent = text.substring(0, MAX_TEXT_PREVIEW_CHARS);
+                // Blob.text() resolves outside Angular's zone, so trigger
+                // change detection manually once the contents arrive.
+                this.cdr.detectChanges();
+            }, () => {
+                if (this.destroyed) {
+                    return;
+                }
+                this.error = 'Could not read the file contents';
+                this.cdr.detectChanges();
+            });
+        } else {
+            // previewed content is never executed: images render through
+            // an <img> element and PDFs through a fully sandboxed frame
+            this.objectUrl = URL.createObjectURL(blob);
+            this.safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(this.objectUrl);
+        }
     }
 
     ngOnDestroy(): void {

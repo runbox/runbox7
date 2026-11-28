@@ -36,6 +36,16 @@ describe('FilePreviewDialogComponent', () => {
     let blobCalls: { path: string, cap: number }[];
     let blobResult: Observable<Blob>;
 
+    // Audit finding 4 made preview validation content-based: an image is
+    // only previewable when its BYTES prove it is one. Test fixtures must
+    // therefore carry real magic headers, not just the right extension.
+    const pngBlob = (filler = 'x'): Blob => new Blob(
+        [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), filler],
+        { type: 'image/png' });
+    const pdfBlob = (filler = '1.4 fake body'): Blob => new Blob(
+        ['%PDF-' + filler],
+        { type: 'application/pdf' });
+
     const entry = (name: string, size = 100): FileEntry => ({
         name,
         path: '/docs/' + name,
@@ -115,26 +125,28 @@ describe('FilePreviewDialogComponent', () => {
         expect(el.querySelector('.previewTruncated')).not.toBeNull();
     });
 
-    it('shows images through an object URL', fakeAsync(() => {
-        blobResult = of(new Blob(['binary'], { type: 'image/png' }));
+    it('shows images through an object URL', async () => {
+        blobResult = of(pngBlob('binary'));
         const fixture = create(entry('photo.png'));
-        tick();
+        // Content validation reads the leading bytes asynchronously
+        // (Blob.arrayBuffer), so give the real promise time to settle.
+        await new Promise((resolve) => setTimeout(resolve, 50));
         fixture.detectChanges();
         const img = (fixture.nativeElement as HTMLElement).querySelector('img.previewImage');
         expect(img).not.toBeNull();
         expect(img.getAttribute('src')).toMatch(/^blob:/);
-    }));
+    });
 
-    it('shows PDFs in a sandboxed iframe', fakeAsync(() => {
-        blobResult = of(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+    it('shows PDFs in a sandboxed iframe', async () => {
+        blobResult = of(pdfBlob());
         const fixture = create(entry('report.pdf'));
-        tick();
+        await new Promise((resolve) => setTimeout(resolve, 50));
         fixture.detectChanges();
         const frame = (fixture.nativeElement as HTMLElement).querySelector('iframe.previewPdf');
         expect(frame).not.toBeNull();
         expect(frame.getAttribute('sandbox')).toBe('');
         expect(frame.getAttribute('src')).toMatch(/^blob:/);
-    }));
+    });
 
     it('shows an error message when the blob fetch fails', fakeAsync(() => {
         blobResult = throwError(() => new Error('network'));
@@ -171,7 +183,7 @@ describe('FilePreviewDialogComponent', () => {
     });
 
     it('bounds the fetch with an explicit byte cap for allowed sizes', fakeAsync(() => {
-        blobResult = of(new Blob(['x'], { type: 'image/png' }));
+        blobResult = of(pngBlob());
         create(entry('ok.png', 1024));
         tick();
         // One bounded call, cap within the 5 MB inline limit, never the raw blob().
@@ -180,12 +192,12 @@ describe('FilePreviewDialogComponent', () => {
         expect(blobCalls[0].cap).toBeLessThanOrEqual(5 * 1024 * 1024);
     }));
 
-    it('revokes the object URL and cancels the request when destroyed', fakeAsync(() => {
+    it('revokes the object URL and cancels the request when destroyed', async () => {
         const revoked: string[] = [];
         const revokeSpy = spyOn(URL, 'revokeObjectURL').and.callFake((u: string) => revoked.push(u));
-        blobResult = of(new Blob(['binary'], { type: 'image/png' }));
+        blobResult = of(pngBlob('binary'));
         const fixture = create(entry('photo.png'));
-        tick();
+        await new Promise((resolve) => setTimeout(resolve, 50));
         fixture.detectChanges();
         const src = (fixture.nativeElement as HTMLElement).querySelector('img.previewImage')
             .getAttribute('src');
@@ -193,5 +205,93 @@ describe('FilePreviewDialogComponent', () => {
         fixture.destroy();
         expect(revokeSpy).toHaveBeenCalled();
         expect(revoked).toEqual([src]);
-    }));
+    });
+
+    // --- Audit finding 4: content validation, not filename trust ---
+    //
+    // A malicious/buggy backend can serve arbitrary bytes under a friendly
+    // name (the audit's example: a `x.txt` whose body is binary
+    // octet-stream). The dialog must sniff the response and refuse to
+    // render anything inconsistent, while genuine content keeps rendering.
+
+    it('refuses to render a .txt whose bytes are binary (the exact audit case)', async () => {
+        const binary = new Uint8Array(300);
+        for (let i = 0; i < binary.length; i++) {
+            binary[i] = i % 251; // includes NUL and C0 controls
+        }
+        blobResult = of(new Blob([binary], { type: 'application/octet-stream' }));
+        const fixture = create(entry('x.txt'));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        fixture.detectChanges();
+        const el = fixture.nativeElement as HTMLElement;
+        expect(el.querySelector('pre.previewText')).toBeNull();
+        expect(el.querySelector('#previewContentMismatch')).not.toBeNull();
+        // Download is still offered -- we refuse to PREVIEW, not to serve.
+        expect(el.querySelector('#previewDownloadButton')).not.toBeNull();
+    });
+
+    it('refuses text bodies containing NUL bytes even when named .txt', async () => {
+        blobResult = of(new Blob(['hello\u0000world'], { type: 'text/plain' }));
+        const fixture = create(entry('nul.txt'));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        fixture.detectChanges();
+        const el = fixture.nativeElement as HTMLElement;
+        expect(el.querySelector('pre.previewText')).toBeNull();
+        expect(el.querySelector('#previewContentMismatch')).not.toBeNull();
+    });
+
+    it('renders genuine text bodies even when the server mislabels octet-stream', async () => {
+        blobResult = of(new Blob(['just plain text lines\nsecond line'],
+            { type: 'application/octet-stream' }));
+        const fixture = create(entry('mystery.txt'));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        fixture.detectChanges();
+        const el = fixture.nativeElement as HTMLElement;
+        expect(el.querySelector('pre.previewText')).not.toBeNull();
+        expect(el.querySelector('#previewContentMismatch')).toBeNull();
+    });
+
+    it('refuses an image whose bytes are not an image (PDF bytes in a .png)', async () => {
+        blobResult = of(new Blob(['%PDF-1.4 evil'], { type: 'image/png' }));
+        const fixture = create(entry('fake.png'));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        fixture.detectChanges();
+        const el = fixture.nativeElement as HTMLElement;
+        expect(el.querySelector('img.previewImage')).toBeNull();
+        expect(el.querySelector('#previewContentMismatch')).not.toBeNull();
+    });
+
+    it('refuses a .pdf whose bytes do not start with the PDF magic', async () => {
+        blobResult = of(new Blob(['MZ fake executable'], { type: 'application/pdf' }));
+        const fixture = create(entry('trojan.pdf'));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        fixture.detectChanges();
+        const el = fixture.nativeElement as HTMLElement;
+        expect(el.querySelector('iframe.previewPdf')).toBeNull();
+        expect(el.querySelector('#previewContentMismatch')).not.toBeNull();
+    });
+
+    it('refuses an oversized response even if the listing understated the size', async () => {
+        // Listing claims 1 KB but the server answers with more than the cap:
+        // the response itself must be refused, not rendered from memory.
+        const big = new Blob([new Uint8Array(6 * 1024 * 1024)], { type: 'image/png' });
+        blobResult = of(big);
+        const fixture = create(entry('sneaky.png', 1024));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        fixture.detectChanges();
+        const el = fixture.nativeElement as HTMLElement;
+        expect(el.querySelector('img.previewImage')).toBeNull();
+        expect(fixture.componentInstance.tooLarge).toBe(true);
+    });
+
+    it('renders a genuine PNG whose magic bytes prove it, despite server mime drift', async () => {
+        blobResult = of(new Blob(
+            [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])],
+            { type: 'image/png' }));
+        const fixture = create(entry('photo.png'));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        fixture.detectChanges();
+        expect((fixture.nativeElement as HTMLElement).querySelector('img.previewImage'))
+            .not.toBeNull();
+    });
 });
