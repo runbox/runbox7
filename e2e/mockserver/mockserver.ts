@@ -1321,7 +1321,16 @@ END:VCALENDAR
                     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
                 }
             });
+            let aborted = false;
+            request.on('aborted', () => { aborted = true; });
             request.on('end', () => {
+                // An interrupted client must never leave a partial file in
+                // the tree: 'end' still fires with whatever bytes arrived,
+                // and a fragment may well fit the quota -- refuse instead.
+                if (aborted) {
+                    response.destroy();
+                    return;
+                }
                 const raw = Buffer.concat(chunks);
                 const path = u.searchParams.get('path') || '/';
                 const parent = this.filesTree[path];
@@ -1394,7 +1403,7 @@ END:VCALENDAR
         });
     }
 
-    parseMultipartFile(raw: Buffer, contentType: string, fieldName: string = 'file'): { filename: string, data: Buffer } {
+    parseMultipartFile(raw: Buffer, contentType: string, fieldName = 'file'): { filename: string, data: Buffer } {
         const parts = this.parseMultipartFileParts(raw, contentType, fieldName);
         return parts.length > 0 ? parts[0] : null;
     }
