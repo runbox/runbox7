@@ -184,4 +184,59 @@ describe('FileStorageService', () => {
         expect(service.downloadUrl('/My Documents/report one.pdf'))
             .toBe('/rest/v1/files/download?path=%2FMy%20Documents%2Freport%20one.pdf');
     });
+
+    // Cycle-1 defect: the client blindly cast res.result for list and quota.
+    // A 200 whose body is well-formed JSON but NOT the documented shape (a
+    // legacy gateway envelope, a stubbed proxy) made `undefined` flow into
+    // consumers: the desk threw on result.total, its error path read
+    // err.userMessage -- undefined -- and the user saw an EMPTY folder with
+    // no error message at all. Malformed success bodies must surface as an
+    // error before they can blank the UI.
+    it('turns a list 200 without the documented result into an error', (done) => {
+        service.list('/docs').subscribe(
+            () => fail('list must not emit for a malformed success body'),
+            (err: FileStorageError) => {
+                expect(err.userMessage).toBe('Unexpected response from storage server');
+                done();
+            },
+        );
+        const req = httpMock.expectOne((r) => r.url === '/rest/v1/files/list');
+        req.flush({ status: 'success' });
+    });
+
+    it('rejects a list result whose entries/total have the wrong types', (done) => {
+        service.list('/docs').subscribe(
+            () => fail('list must not emit for a malformed result'),
+            (err: FileStorageError) => {
+                expect(err.userMessage).toBe('Unexpected response from storage server');
+                done();
+            },
+        );
+        const req = httpMock.expectOne((r) => r.url === '/rest/v1/files/list');
+        req.flush({ status: 'success', result: { entries: 'not-an-array', total: '26' } });
+    });
+
+    it('turns a quota 200 with string-typed numbers into an error', (done) => {
+        service.quota().subscribe(
+            () => fail('quota must not emit for a malformed result'),
+            (err: FileStorageError) => {
+                expect(err.userMessage).toBe('Unexpected response from storage server');
+                done();
+            },
+        );
+        const req = httpMock.expectOne('/rest/v1/files/quota');
+        req.flush({ status: 'success', result: { used: '1048', quota: 10485760 } });
+    });
+
+    it('listAll propagates the malformed-shape error instead of looping', (done) => {
+        service.listAll('/docs').subscribe(
+            () => fail('listAll must not emit for a malformed result'),
+            (err: FileStorageError) => {
+                expect(err.userMessage).toBe('Unexpected response from storage server');
+                done();
+            },
+        );
+        const req = httpMock.expectOne((r) => r.url === '/rest/v1/files/list');
+        req.flush({ status: 'success', result: { path: '/docs', total: 999, entries: null } });
+    });
 });

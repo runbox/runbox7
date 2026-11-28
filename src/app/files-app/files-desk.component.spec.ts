@@ -709,4 +709,22 @@ describe('FilesDeskComponent', () => {
         component.path = '/docs/2024/reports';
         expect(component.pathSegments.map((s) => s.path)).toEqual(['/docs', '/docs/2024', '/docs/2024/reports']);
     });
+
+    // Cycle-1 defect: cancelUpload freed a parallel slot synchronously but
+    // only pumped the queue from dropTaskLater -- 2000ms later. A queued
+    // file sat idle for two seconds next to an empty slot. The pump must
+    // happen the moment the cancel lands; only the ROW removal keeps its
+    // grace period.
+    it('starts the next queued upload immediately when one is cancelled', fakeAsync(() => {
+        fixture.detectChanges();
+        component.uploadFiles([1, 2, 3, 4, 5].map((i) => new File(['x'], 'c' + i + '.txt')));
+        expect(mock.uploadCalls.length).toBe(4);
+        component.cancelUpload(component.uploads[0]);
+        // The slot is free NOW: the 5th upload starts without waiting.
+        expect(mock.uploadCalls.length).toBe(5);
+        expect(component.uploads.filter((t) => t.state === 'uploading').length).toBe(4);
+        expect(component.uploads.filter((t) => t.state === 'cancelled').length).toBe(1);
+        tick(2100); // the cancelled row itself is still dropped after its delay
+        expect(component.uploads.filter((t) => t.state === 'cancelled').length).toBe(0);
+    }));
 });
