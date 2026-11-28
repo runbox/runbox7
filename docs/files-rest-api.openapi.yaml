@@ -1,0 +1,469 @@
+openapi: 3.0.3
+info:
+  title: Runbox Files REST API (proposed)
+  version: 0.1.0
+  description: |
+    Proposed REST contract for the native Runbox 7 Files application
+    (runbox/runbox7 issue #1359). It mirrors the reply envelope already used
+    by the existing rbwebmail REST endpoints (`status` + `result`) so the
+    Angular service can unwrap responses exactly like `restapp.service.ts`.
+
+    IMPORTANT: this contract is implemented TODAY only by the e2e mock backend
+    (`e2e/mockserver/mockserver.ts`). The production backend (rbwebmail /
+    the FTP-backed Runbox 6 Files feature) is Runbox's responsibility; see
+    docs/files-app-README.md, section "Backend integration requirements".
+
+    The contract is deliberately storage-protocol agnostic so it can later be
+    served by a WebDAV-fronted backend without frontend changes.
+servers:
+  - url: /rest/v1/files
+    description: Same origin as the existing /rest/v1/email endpoints
+
+tags:
+  - name: files
+  - name: storage
+
+paths:
+  /list:
+    get:
+      tags: [files]
+      summary: List entries of one directory
+      description: >
+        Returns direct children of `path` only (no recursion), folders first.
+        Pagination via offset/limit; the caller learns whether the total count
+        exceeded the page via `total`.
+      parameters:
+        - $ref: '#/components/parameters/path'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [name, size, mtime]
+            default: name
+        - name: order
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - name: search
+          in: query
+          required: false
+          description: Case-insensitive substring filter on the entry name.
+          schema:
+            type: string
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 25
+      responses:
+        '200':
+          description: Directory listing page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - properties:
+                      result:
+                        $ref: '#/components/schemas/ListResult'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /mkdir:
+    post:
+      tags: [files]
+      summary: Create a directory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  description: Full path of the directory to create.
+      responses:
+        '200':
+          description: Created directory
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - properties:
+                      result:
+                        type: object
+                        properties:
+                          path:
+                            type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: The parent folder does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /rename:
+    post:
+      tags: [files]
+      summary: Rename an entry inside its current folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, newName]
+              properties:
+                path:
+                  type: string
+                  description: Existing entry.
+                newName:
+                  type: string
+                  description: New single-path-segment name.
+      responses:
+        '200':
+          description: Renamed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - properties:
+                      result:
+                        type: object
+                        properties:
+                          path:
+                            type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /move:
+    post:
+      tags: [files]
+      summary: Move entries (recursively for directories)
+      description: >
+        The batch form (paths array) lets the UI move a multi-selection in a
+        single request; the operation is validated as all-or-nothing before
+        anything is changed. Entries keep their names.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths, destination]
+              properties:
+                paths:
+                  type: array
+                  items:
+                    type: string
+                destination:
+                  type: string
+                  description: Existing target directory.
+      responses:
+        '200':
+          description: Moved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /copy:
+    post:
+      tags: [files]
+      summary: Copy entries (recursively for directories)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths, destination]
+              properties:
+                paths:
+                  type: array
+                  items:
+                    type: string
+                destination:
+                  type: string
+                  description: Existing target directory.
+      responses:
+        '200':
+          description: Copied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /delete:
+    post:
+      tags: [files]
+      summary: Delete entries
+      description: >
+        Directories are deleted recursively. The Files root cannot be deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths]
+              properties:
+                paths:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /upload:
+    post:
+      tags: [files]
+      summary: Upload one file into a directory
+      description: >
+        One request per file (allows per-file progress + cancellation, which
+        the Runbox 6 uploader lacks). Bodies larger than the account quota
+        remaining (mock backend: 25 MB) must be rejected with 413.
+      parameters:
+        - $ref: '#/components/parameters/path'
+        - name: filename
+          in: query
+          required: false
+          description: >
+            Target name when the body is sent as raw bytes (text/plain).
+            With multipart/form-data the name comes from the form part.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Stored
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - properties:
+                      result:
+                        type: object
+                        properties:
+                          files:
+                            type: array
+                            items:
+                              type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          description: Body exceeds the per-file size limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /view:
+    get:
+      tags: [files]
+      summary: Inline content of a file (safe previews)
+      description: >
+        Served with the detected media type and
+        `Content-Security-Policy: sandbox` + `X-Content-Type-Options: nosniff`
+        so previews cannot execute against the Runbox origin.
+      parameters:
+        - $ref: '#/components/parameters/path'
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /download:
+    get:
+      tags: [files]
+      summary: Download a file (Content-Disposition: attachment)
+      parameters:
+        - $ref: '#/components/parameters/path'
+      responses:
+        '200':
+          description: File bytes as attachment
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /quota:
+    get:
+      tags: [storage]
+      summary: Account storage usage
+      responses:
+        '200':
+          description: Quota information
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - properties:
+                      result:
+                        type: object
+                        properties:
+                          used:
+                            type: integer
+                            description: Bytes used (mock backend computes from its tree)
+                          quota:
+                            type: integer
+                            description: Bytes allowed
+
+components:
+  parameters:
+    path:
+      name: path
+      in: query
+      required: true
+      description: Absolute path inside the Files root, e.g. `/Documents/notes.txt`.
+      schema:
+        type: string
+
+  schemas:
+    SuccessEnvelope:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [success]
+        result:
+          description: Payload, shape documented per endpoint.
+
+    ErrorEnvelope:
+      type: object
+      required: [status, msg]
+      properties:
+        status:
+          type: string
+          enum: [error]
+        msg:
+          type: string
+          description: Human-readable reason, safe to show to the user.
+
+    Entry:
+      type: object
+      required: [name, path, isDir, size, mtime]
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+        isDir:
+          type: boolean
+        size:
+          type: integer
+          description: Bytes; 0 for directories.
+        mtime:
+          type: integer
+          description: Unix timestamp (seconds).
+        hasChildren:
+          type: boolean
+          description: True when a directory has at least one entry (folder tree laziness).
+
+    ListResult:
+      type: object
+      required: [entries, total]
+      properties:
+        path:
+          type: string
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entry'
+        total:
+          type: integer
+          description: Total number of matching entries (before pagination).
+
+  responses:
+    BadRequest:
+      description: Invalid path or name (empty, contains '/', or is '.'/'..').
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: The path does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: A name clash, a move into itself, or an attempt to modify the root.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
