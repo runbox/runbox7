@@ -569,6 +569,9 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
         task.sub?.unsubscribe();
         task.state = 'cancelled';
         task.message = 'Cancelled';
+        // The slot is free NOW: start the next queued upload immediately
+        // instead of idling until the cancelled row is dropped below.
+        this.pumpUploadQueue();
         this.dropTaskLater(task);
     }
 

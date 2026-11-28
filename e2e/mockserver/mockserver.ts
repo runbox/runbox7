@@ -1084,7 +1084,20 @@ END:VCALENDAR
     }
 
     filesValidName(name: string): boolean {
-        return !!name && name.indexOf('/') < 0 && name !== '.' && name !== '..' && name.length < 200;
+        // Control characters are refused at write time: they end up inside
+        // response headers (Content-Disposition) and Node rejects them with
+        // ERR_INVALID_CHAR -- an uncaught crash for the whole mock server.
+        return !!name && name.indexOf('/') < 0 && name !== '.' && name !== '..'
+            && name.length < 200 && !/[\x00-\x1f\x7f]/.test(name);
+    }
+
+    // RFC 6266 header value: an ASCII-safe quoted fallback for old clients
+    // plus the exact (possibly unicode) name percent-encoded as filename*.
+    // Filtering the fallback is defense in depth -- names stored before this
+    // fix could otherwise still break the header.
+    filesDownloadDisposition(name: string): string {
+        const fallback = name.replace(/["\\\x00-\x1f\x7f\u0080-\uffff]/g, '');
+        return 'attachment; filename="' + fallback + "\"; filename*=UTF-8''" + encodeURIComponent(name);
     }
 
     filesJoin(dir: string, name: string): string {
@@ -1180,7 +1193,7 @@ END:VCALENDAR
             response.setHeader('Content-Type', mimes[ext] || 'application/octet-stream');
             if (action === 'download') {
                 response.setHeader('Content-Disposition',
-                                   'attachment; filename="' + this.filesBaseName(path) + '"');
+                                   this.filesDownloadDisposition(this.filesBaseName(path)));
             }
             let data = node.data;
             const range = request.headers['range'];

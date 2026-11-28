@@ -52,6 +52,29 @@ export class FileStorageService {
         return new HttpParams();
     }
 
+    // A 200 answer whose body is well-formed JSON but NOT the documented
+    // result shape (legacy gateway envelope, proxy stub, half the contract)
+    // must fail as an error: an undefined result used to flow into the desk
+    // and blank it with no message at all.
+    private expectListResult(response: any): FileListResult {
+        const result = response && typeof response === 'object' ? response.result : null;
+        if (!result || typeof result !== 'object'
+                || !Array.isArray(result.entries) || typeof result.total !== 'number') {
+            throw new FileStorageError('Unexpected response from storage server');
+        }
+        return result as FileListResult;
+    }
+
+    private expectQuotaResult(response: any): FileQuota {
+        const result = response && typeof response === 'object' ? response.result : null;
+        if (!result || typeof result !== 'object'
+                || typeof result.used !== 'number' || !Number.isFinite(result.used)
+                || typeof result.quota !== 'number' || !Number.isFinite(result.quota)) {
+            throw new FileStorageError('Unexpected response from storage server');
+        }
+        return result as FileQuota;
+    }
+
     list(path: string, options: FileListOptions = {}): Observable<FileListResult> {
         // Match upload()/downloadUrl(): encode the path explicitly so the
         // wire format is deterministic (%2F) regardless of Angular's
@@ -72,7 +95,7 @@ export class FileStorageService {
             params = params.set('order', options.order || 'asc');
         }
         return this.http.get(this.url('list'), { params }).pipe(
-            map((res: any) => res.result as FileListResult),
+            map((res: any) => this.expectListResult(res)),
             catchError(this.handleError),
         );
     }
@@ -164,7 +187,7 @@ export class FileStorageService {
 
     quota(): Observable<FileQuota> {
         return this.http.get(this.url('quota')).pipe(
-            map((res: any) => res.result as FileQuota),
+            map((res: any) => this.expectQuotaResult(res)),
             catchError(this.handleError),
         );
     }
@@ -174,7 +197,10 @@ export class FileStorageService {
     }
 
     // Turns HTTP failures into actionable user-facing messages
-    private handleError(response: HttpErrorResponse): Observable<never> {
+    private handleError(response: HttpErrorResponse | FileStorageError): Observable<never> {
+        if (response instanceof FileStorageError) {
+            return throwError(() => response); // raised by our own validators
+        }
         let message = 'File operation failed';
         if (response.status === 0) {
             message = 'Network error - the file storage server could not be reached';
