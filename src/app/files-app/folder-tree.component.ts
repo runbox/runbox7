@@ -63,8 +63,11 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
     // a node whose listing failed could not be opened again.
     //
     // Fixes applied here:
-    //  * every list subscription is tracked (changes$ + one request chain
-    //    per reload generation) and CANCELLED on destroy or supersession;
+    //  * every list subscription is tracked PER DIRECTORY PATH (plus the
+    //    changes$ subscription) and CANCELLED on destroy, on a root reload,
+    //    or when the SAME directory is re-requested -- never when an
+    //    unrelated directory is opened (audit round 4: generation-keyed
+    //    slots let sibling folder loads cancel each other);
     //  * a monotonic generation counter plus per-node request counters
     //    reject stale answers for the brief window when a chain is replaced
     //    rather than cancelled;
@@ -73,7 +76,10 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
     private treeGeneration = 0;
     private nodeLoads = new Map<string, number>();
     private expandedPaths = new Set<string>();
-    private generationSubs = new Map<number, Subscription>();
+    // Outstanding list chains keyed by the directory path they fetch
+    // ('/' is the root). Keying by path is what keeps sibling expansions
+    // independent: only the request for the very same path is superseded.
+    private nodeSubs = new Map<string, Subscription>();
     // Nodes already opened WITHIN the current generation: repeat toggles of
     // the same folder must not re-fetch it, but a node seen for the first
     // time in a NEW generation must (that is how refreshes show new
@@ -109,10 +115,10 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
         // Cancels every in-flight list: no response may touch state after
         // the component is gone.
         this.subs.unsubscribe();
-        for (const sub of this.generationSubs.values()) {
+        for (const sub of this.nodeSubs.values()) {
             sub.unsubscribe();
         }
-        this.generationSubs.clear();
+        this.nodeSubs.clear();
     }
 
     // Called by the parent instead of (never) calling ngOnInit() again.
@@ -123,16 +129,21 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
     private reloadTree(): void {
         const generation = ++this.treeGeneration;
         this.nodeLoads.clear();
+        // A root reload belongs to a NEW generation: it supersedes EVERY
+        // outstanding request of the previous one -- root and node loads
+        // alike -- so nothing stale can apply afterwards.
+        for (const sub of this.nodeSubs.values()) {
+            sub.unsubscribe();
+        }
+        this.nodeSubs.clear();
         // Enumerate *every* directory, not just the first page: a folder can
         // hold far more subfolders than the list endpoint returns per page.
-        // Starting the new chain CANCELS the superseded one outright.
-        this.generationSubs.get(generation - 1)?.unsubscribe();
         const sub = this.files.listAll('/').subscribe({
             next: (entries) => {
                 if (generation !== this.treeGeneration) {
                     return; // defensive: the chain is cancelled by now
                 }
-                this.generationSubs.delete(generation);
+                this.nodeSubs.delete('/');
                 const roots = entries
                     .filter((entry) => entry.type === 'directory')
                     .map(toNode);
@@ -146,13 +157,15 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
                 }
             },
             error: () => {
-                this.generationSubs.delete(generation);
+                // Unsubscribed (superseded) chains never run this handler,
+                // so a delete here can only drop this chain's own slot.
+                this.nodeSubs.delete('/');
                 if (generation === this.treeGeneration) {
                     this.dataSource.data = [];
                 }
             },
         });
-        this.generationSubs.set(generation, sub);
+        this.nodeSubs.set('/', sub);
     }
 
     hasChild(index: number, node: DirectoryNode): boolean {
@@ -169,9 +182,9 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
         }
         const started = (this.nodeLoads.get(node.path) ?? 0) + 1;
         this.nodeLoads.set(node.path, started);
-        // Re-opening replaces this generation's chain, cancelling its older
-        // request instead of merely ignoring a late answer.
-        this.generationSubs.get(generation)?.unsubscribe();
+        // Only a re-request of THIS very directory supersedes its own older
+        // chain; requests for other directories stay untouched.
+        this.nodeSubs.get(node.path)?.unsubscribe();
         const sub = this.files.listAll(node.path).subscribe({
             next: (entries) => {
                 // Reject stale responses: superseded reload or newer request
@@ -180,7 +193,7 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
                         || this.nodeLoads.get(node.path) !== started) {
                     return;
                 }
-                this.generationSubs.delete(generation);
+                this.nodeSubs.delete(node.path);
                 this.openedInGeneration.set(node.path, generation);
                 node.children = entries
                     .filter((entry) => entry.type === 'directory')
@@ -196,7 +209,7 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
                 this.dataSource.data = [...this.dataSource.data];
             },
             error: () => {
-                this.generationSubs.delete(generation);
+                this.nodeSubs.delete(node.path);
                 if (generation === this.treeGeneration
                         && this.nodeLoads.get(node.path) === started) {
                     // Settle this attempt as loaded-but-empty so the spinner
@@ -207,7 +220,7 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
                 }
             },
         });
-        this.generationSubs.set(generation, sub);
+        this.nodeSubs.set(node.path, sub);
     }
 
     open(node: DirectoryNode): void {
