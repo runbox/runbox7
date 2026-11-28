@@ -47,11 +47,14 @@ describe('CalendarAppComponent', () => {
     let fixture: ComponentFixture<CalendarAppComponent>;
 
     // jCal spec: https://tools.ietf.org/html/rfc7265
+    // event0 is anchored to midday: an event placed at "now" that lasts an
+    // hour crosses midnight when the suite runs between 23:00 and 23:59, and
+    // the month view then renders it in two day cells, doubling the count.
     const simpleEvents = [
         {'id': 'test-calendar/event0',
          'ical': new ICAL.Component(['vcalendar', [], [ [ 'vevent', [
-             [ 'dtstart', {}, 'date-time', moment().toISOString() ],
-             [ 'dtend',   {}, 'date-time', moment().add(1, 'hour').toISOString() ],
+             [ 'dtstart', {}, 'date-time', moment().hour(12).minute(0).second(0).millisecond(0).toISOString() ],
+             [ 'dtend',   {}, 'date-time', moment().hour(12).minute(0).second(0).millisecond(0).add(1, 'hour').toISOString() ],
             [ 'summary', {}, 'text',      'Test Event #0'        ],
          ]]]]).toString(),
          'calendar': 'test-calendar',
