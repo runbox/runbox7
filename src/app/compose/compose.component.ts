@@ -32,6 +32,7 @@ import { HttpClient, HttpEventType, HttpHeaders, HttpRequest } from '@angular/co
 import { UntypedFormGroup, UntypedFormBuilder } from '@angular/forms';
 import { debounceTime, distinctUntilChanged, mergeMap } from 'rxjs/operators';
 import { DialogService } from '../dialog/dialog.service';
+import { MatLegacyDialog as MatDialog } from '@angular/material/legacy-dialog';
 import { TinyMCEPlugin } from '../rmm/plugin/tinymce.plugin';
 import { RecipientsService } from './recipients.service';
 import { isValidEmailArray } from './emailvalidator';
@@ -108,6 +109,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
         private formBuilder: UntypedFormBuilder,
         private location: Location,
         private dialogService: DialogService,
+        private dialog: MatDialog,
         recipientservice: RecipientsService,
         public preferenceService: PreferencesService,
         private _ngZone: NgZone,
@@ -374,6 +376,39 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
         this.editor.setContent(this.model.html);
         this.model.attachments.splice(attachmentIndex, 1);
         this.submit();
+    }
+
+    /** Opens the Files picker and attaches the selection to this draft. */
+    public async attachFromFilesClicked() {
+        // Lazy-loaded on purpose: the Files feature module stays a separate
+        // bundle until the user actually asks for a Files attachment.
+        const mod = await import('../files-app/files-attach-dialog.component');
+        // The continuation after a dynamic import resolves outside Angular's
+        // NgZone: re-enter it so the dialog view (and the upload progress UI)
+        // receives change detection like every other dialog in the app.
+        await this._ngZone.run(async () => {
+            const ref = this.dialog.open(mod.FilesAttachDialogComponent, {
+                width: '600px',
+                maxWidth: '95vw',
+            });
+            const selected: any[] = await ref.afterClosed().toPromise();
+            if (!selected) {
+                return;
+            }
+            for (const entry of selected) {
+                try {
+                    const blob = await this.http.get(
+                        '/rest/v1/files/view?path=' + encodeURIComponent(entry.path),
+                        { responseType: 'blob' }
+                    ).toPromise();
+                    this.uploadFiles([new File([blob], entry.name, {
+                        type: blob.type || 'application/octet-stream',
+                    })]);
+                } catch (error) {
+                    this.snackBar.open(`Could not fetch "${entry.name}" from Files`, 'OK');
+                }
+            }
+        });
     }
 
     public uploadFiles(files: File[]) {
