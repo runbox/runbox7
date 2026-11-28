@@ -222,3 +222,116 @@ describe('FileStorageService.listAll paging (audit F5)', () => {
         }, 0);
     });
 });
+
+// Audit round 4, finding F2: list subscriptions were tracked by tree
+// GENERATION with one slot per generation, so opening folder B cancelled
+// folder A's outstanding request ("unrelated folder requests cancel each
+// other"), and a root reload only cancelled ONE chain of the previous
+// generation. Tracking must be per directory path: re-requesting the same
+// directory may replace its own predecessor, but sibling and nested loads
+// must be independent, and a root reload must cancel EVERY outstanding
+// request of the previous generation.
+describe('FolderTreeComponent sibling concurrency (audit round 4 F2)', () => {
+    let component: FolderTreeComponent;
+    let httpMock: HttpTestingController;
+    let changes: FilesChangesService;
+
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+        TestBed.configureTestingModule({
+            imports: [HttpClientTestingModule],
+            providers: [FileStorageService, FilesChangesService],
+        });
+        const fixture = TestBed.createComponent(FolderTreeComponent);
+        component = fixture.componentInstance;
+        httpMock = TestBed.inject(HttpTestingController);
+        changes = TestBed.inject(FilesChangesService);
+        fixture.detectChanges(); // ngOnInit starts the first root load
+    });
+
+    // Cancelled-but-unmatched requests linger in the controller's open set
+    // by design; they are the very thing being asserted here.
+    afterEach(() => httpMock.verify({ ignoreCancelled: true }));
+
+    function requestFor(path: string): TestRequest {
+        return httpMock.expectOne((r) =>
+            pathMatches(r, path) && r.params.get('offset') === '0');
+    }
+
+    function isCancelled(req: TestRequest): boolean {
+        return (req as unknown as { cancelled?: boolean; }).cancelled === true;
+    }
+
+    it('opening two sibling folders keeps BOTH requests outstanding', () => {
+        requestFor('/').flush(listResult([dirEntry('alpha', true), dirEntry('beta', true)]));
+        const [alpha, beta] = component.dataSource.data;
+        component.loadNode(alpha);
+        component.loadNode(beta); // must NOT cancel alpha's load
+        const reqA = requestFor('/alpha');
+        const reqB = requestFor('/beta');
+        expect(isCancelled(reqA)).toBe(false, 'opening beta cancelled alphas load');
+        reqB.flush(listResult([dirEntry('b-child')]));
+        expect(isCancelled(reqA)).toBe(false, 'answering beta cancelled alphas load');
+        reqA.flush(listResult([dirEntry('a-child')]));
+        expect(beta.children.map((n) => n.name)).toEqual(['b-child']);
+        expect(alpha.children.map((n) => n.name)).toEqual(['a-child']);
+    });
+
+    it('keeps sibling, nested and grandchild loads independent', () => {
+        requestFor('/').flush(listResult([dirEntry('alpha', true), dirEntry('beta', true)]));
+        const [alpha, beta] = component.dataSource.data;
+        component.loadNode(alpha);
+        component.loadNode(beta);
+        requestFor('/beta').flush(listResult([dirEntry('boring')])); // beta done
+        requestFor('/alpha').flush(listResult([dirEntry('adeep', true)]));
+        const deep = alpha.children[0];
+        component.loadNode(beta); // re-toggle: cached, no new request
+        component.loadNode(deep); // nested third-level load
+        const reqDeep = requestFor('/adeep');
+        component.loadNode(component.dataSource.data[1]); // beta cached too
+        expect(isCancelled(reqDeep)).toBe(false, 'nested load must survive its siblings');
+        reqDeep.flush(listResult([dirEntry('grandchild')]));
+        expect(deep.children.map((n) => n.name)).toEqual(['grandchild']);
+        httpMock.expectNone((r) => pathMatches(r, '/beta') && r.params.get('offset') === '0');
+    });
+
+    it('a root reload cancels EVERY outstanding request of the previous generation', () => {
+        requestFor('/').flush(listResult([dirEntry('alpha', true), dirEntry('beta', true)]));
+        const [alpha, beta] = component.dataSource.data;
+        component.loadNode(alpha);
+        component.loadNode(beta);
+        const reqA = requestFor('/alpha');
+        const reqB = requestFor('/beta');
+        changes.notifyChange(); // refresh -> new generation
+        expect(isCancelled(reqA)).toBe(true, 'reload must cancel outstanding load A');
+        expect(isCancelled(reqB)).toBe(true, 'reload must cancel outstanding load B');
+        requestFor('/').flush(listResult([]));
+    });
+
+    it('restores MULTIPLE expanded directories after a refresh', () => {
+        requestFor('/').flush(listResult([dirEntry('alpha', true), dirEntry('beta', true)]));
+        const [alpha, beta] = component.dataSource.data;
+        component.treeControl.expand(alpha);
+        component.loadNode(alpha);
+        requestFor('/alpha').flush(listResult([dirEntry('a-child')]));
+        component.treeControl.expand(beta);
+        component.loadNode(beta);
+        requestFor('/beta').flush(listResult([dirEntry('b-child')]));
+
+        changes.notifyChange(); // the desk refreshes the tree behind us
+        requestFor('/').flush(listResult([dirEntry('alpha', true), dirEntry('beta', true)]));
+        // Both remembered folders re-open SIMULTANEOUSLY: each restore load
+        // must keep its own request alive despite the other starting.
+        const reqA2 = requestFor('/alpha');
+        const reqB2 = requestFor('/beta');
+        expect(isCancelled(reqA2)).toBe(false, 'restoring beta cancelled alphas reload');
+        reqB2.flush(listResult([dirEntry('b-child')]));
+        expect(isCancelled(reqA2)).toBe(false, 'answering beta cancelled alphas reload');
+        reqA2.flush(listResult([dirEntry('a-child')]));
+        const [alpha2, beta2] = component.dataSource.data;
+        expect(component.treeControl.isExpanded(alpha2)).toBe(true);
+        expect(component.treeControl.isExpanded(beta2)).toBe(true);
+        expect(alpha2.children.map((n) => n.name)).toEqual(['a-child']);
+        expect(beta2.children.map((n) => n.name)).toEqual(['b-child']);
+    });
+});
