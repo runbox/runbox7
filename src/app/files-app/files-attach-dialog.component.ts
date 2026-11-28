@@ -18,7 +18,8 @@
 // ---------- END RUNBOX LICENSE ----------
 
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { MatIconModule } from '@angular/material/icon';
 import { MatLegacyButtonModule as MatButtonModule } from '@angular/material/legacy-button';
 import { MatLegacyCheckboxModule as MatCheckboxModule } from '@angular/material/legacy-checkbox';
@@ -53,7 +54,7 @@ import { FileEntry, formatBytes } from './files.model';
     ],
 })
 // eslint-disable-next-line @angular-eslint/component-class-suffix
-export class FilesAttachDialogComponent implements OnInit {
+export class FilesAttachDialogComponent implements OnInit, OnDestroy {
     path = '/';
     entries: FileEntry[] = [];
     total = 0;
@@ -62,8 +63,15 @@ export class FilesAttachDialogComponent implements OnInit {
     loading = false;
     error: string = null;
     search = '';
-    selection = new Set<string>();
+    // Keep the actual FileEntry objects (keyed by path) rather than bare paths,
+    // so a selection made in one folder or on one page survives navigating away
+    // and can still be attached later. The count shown and the entries returned
+    // to the composer are therefore always the same set.
+    selection = new Map<string, FileEntry>();
     fmt = formatBytes;
+
+    private listSubscription: Subscription = null;
+    private destroyed = false;
 
     constructor(
         public dialogRef: MatDialogRef<FilesAttachDialogComponent>,
@@ -72,6 +80,11 @@ export class FilesAttachDialogComponent implements OnInit {
 
     ngOnInit(): void {
         this.reload();
+    }
+
+    ngOnDestroy(): void {
+        this.destroyed = true;
+        this.listSubscription?.unsubscribe();
     }
 
     get pathSegments(): { name: string, path: string }[] {
@@ -88,19 +101,31 @@ export class FilesAttachDialogComponent implements OnInit {
     }
 
     reload(): void {
+        if (this.destroyed) {
+            return;
+        }
         this.loading = true;
         this.error = null;
-        this.files.list(this.path, {
+        // Cancel the previous listing so a late response for an old folder or
+        // page cannot overwrite the one the user is now looking at.
+        this.listSubscription?.unsubscribe();
+        this.listSubscription = this.files.list(this.path, {
             offset: this.page * this.pageSize,
             limit: this.pageSize,
             search: this.search || undefined,
         }).subscribe({
             next: (result) => {
+                if (this.destroyed) {
+                    return;
+                }
                 this.entries = result.entries;
                 this.total = result.total;
                 this.loading = false;
             },
             error: (err) => {
+                if (this.destroyed) {
+                    return;
+                }
                 this.entries = [];
                 this.error = err.userMessage;
                 this.loading = false;
@@ -133,16 +158,14 @@ export class FilesAttachDialogComponent implements OnInit {
 
     toggleSelected(entry: FileEntry, checked: boolean): void {
         if (checked) {
-            this.selection.add(entry.path);
+            this.selection.set(entry.path, entry);
         } else {
             this.selection.delete(entry.path);
         }
     }
 
     selectedEntries(): FileEntry[] {
-        return Array.from(this.selection)
-            .map((path) => this.entries.find((entry) => entry.path === path))
-            .filter((entry) => !!entry);
+        return Array.from(this.selection.values());
     }
 
     attach(): void {

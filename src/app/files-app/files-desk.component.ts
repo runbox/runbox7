@@ -33,8 +33,9 @@ import { SimpleInputDialog, SimpleInputDialogParams } from '../dialog/simpleinpu
 import { FileStorageService } from './files-storage.service';
 import { FilePreviewDialogComponent } from './file-preview-dialog.component';
 import { FilesMoveDialogComponent } from './files-move-dialog.component';
+import { FilesChangesService } from './files-changes.service';
 import {
-    FileEntry, FileQuota, FileStorageError, formatBytes, joinPath, previewKindFor,
+    FileEntry, FileQuota, FileStorageError, baseNameOf, formatBytes, joinPath, previewKindFor,
 } from './files.model';
 
 export interface UploadTask {
@@ -42,6 +43,9 @@ export interface UploadTask {
     file: File;
     name: string;
     size: number;
+    // Directory this upload was queued for, captured immutably at creation so
+    // navigating away cannot redirect a still-queued task to the new folder.
+    destination: string;
     state: 'queued' | 'uploading' | 'done' | 'error' | 'cancelled';
     progress: number;
     message?: string;
@@ -108,11 +112,18 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
     private uploadCounter = 0;
     private reloadTimer: ReturnType<typeof setTimeout> = null;
     private subscriptions = new Subscription();
+    // Tracked so a new request cancels the previous in-flight one: without this,
+    // a slow response for an old folder could land after a newer one and clobber
+    // it during rapid navigation / search / sorting.
+    private listSubscription: Subscription = null;
+    private quotaSubscription: Subscription = null;
+    private destroyed = false;
 
     constructor(
         private files: FileStorageService,
         private dialog: MatDialog,
         private snackbar: MatSnackBar,
+        private changes: FilesChangesService,
     ) {
         this.subscriptions.add(
             this.searchInput.pipe(debounceTime(400)).subscribe((value: string) => {
@@ -126,15 +137,20 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
     ngOnChanges(changes: SimpleChanges): void {
         if (changes.path) {
             this.selection.clear();
+            this.page = 0;
             this.reload();
         }
     }
 
     ngOnDestroy(): void {
+        this.destroyed = true;
         this.uploads.forEach((task) => task.sub?.unsubscribe());
+        this.listSubscription?.unsubscribe();
+        this.quotaSubscription?.unsubscribe();
         this.subscriptions.unsubscribe();
         if (this.reloadTimer) {
             clearTimeout(this.reloadTimer);
+            this.reloadTimer = null;
         }
     }
 
@@ -152,9 +168,15 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
     }
 
     reload(): void {
+        if (this.destroyed) {
+            return;
+        }
         this.loading = true;
         this.error = null;
-        this.files.list(this.path, {
+        // Cancel any earlier in-flight listing before starting a new one so an
+        // out-of-order response can never overwrite the current folder.
+        this.listSubscription?.unsubscribe();
+        this.listSubscription = this.files.list(this.path, {
             offset: this.page * this.pageSize,
             limit: this.pageSize,
             search: this.search || undefined,
@@ -162,18 +184,25 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
             order: this.sortOrder,
         }).subscribe({
             next: (result) => {
+                if (this.destroyed) {
+                    return;
+                }
                 this.entries = result.entries;
                 this.total = result.total;
                 this.loading = false;
             },
             error: (err: FileStorageError) => {
+                if (this.destroyed) {
+                    return;
+                }
                 this.entries = [];
                 this.total = 0;
                 this.error = err.userMessage;
                 this.loading = false;
             },
         });
-        this.files.quota().subscribe({
+        this.quotaSubscription?.unsubscribe();
+        this.quotaSubscription = this.files.quota().subscribe({
             next: (quota) => this.quota = quota,
             error: () => this.quota = null,
         });
@@ -279,7 +308,10 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
                 return;
             }
             this.files.mkdir(joinPath(this.path, name)).subscribe({
-                next: () => this.reload(),
+                next: () => {
+                    this.reload();
+                    this.changes.notifyChange();
+                },
                 error: (err: FileStorageError) => this.reportError(err.userMessage),
             });
         });
@@ -297,7 +329,10 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
                 return;
             }
             this.files.rename(entry.path, name).subscribe({
-                next: () => this.reload(),
+                next: () => {
+                    this.reload();
+                    this.changes.notifyChange();
+                },
                 error: (err: FileStorageError) => this.reportError(err.userMessage),
             });
         });
@@ -308,6 +343,7 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
             next: () => {
                 this.selection.clear();
                 this.reload();
+                this.changes.notifyChange();
             },
             error: (err: FileStorageError) => this.reportError(err.userMessage),
         });
@@ -315,7 +351,10 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
 
     copySelectionTo(destination: string): void {
         this.files.copy(this.selectedPaths(), destination).subscribe({
-            next: () => this.reload(),
+            next: () => {
+                this.reload();
+                this.changes.notifyChange();
+            },
             error: (err: FileStorageError) => this.reportError(err.userMessage),
         });
     }
@@ -337,10 +376,23 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
         });
     }
 
+    // Batch delete acts on the entire persisted selection (across pages), the
+    // same set Move/Copy operate on, so the three bulk actions are consistent.
+    deleteSelected(): void {
+        this.removePaths(this.selectedPaths());
+    }
+
     confirmDelete(entries: FileEntry[]): void {
+        this.removePaths(entries.map((entry) => entry.path));
+    }
+
+    private removePaths(paths: string[]): void {
+        if (paths.length === 0) {
+            return;
+        }
         const ref = this.dialog.open(ConfirmDialog);
-        ref.componentInstance.title = entries.length === 1
-            ? 'Delete "' + entries[0].name + '"?' : 'Delete ' + entries.length + ' items?';
+        ref.componentInstance.title = paths.length === 1
+            ? 'Delete "' + baseNameOf(paths[0]) + '"?' : 'Delete ' + paths.length + ' items?';
         ref.componentInstance.question = 'Deleted files cannot be recovered.';
         ref.componentInstance.yesOptionTitle = 'Delete';
         ref.componentInstance.noOptionTitle = 'Cancel';
@@ -348,10 +400,13 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
             if (!confirmed) {
                 return;
             }
-            this.files.remove(entries.map((entry) => entry.path)).subscribe({
+            this.files.remove(paths).subscribe({
                 next: () => {
-                    this.selection.clear();
+                    for (const path of paths) {
+                        this.selection.delete(path);
+                    }
                     this.reload();
+                    this.changes.notifyChange();
                 },
                 error: (err: FileStorageError) => this.reportError(err.userMessage),
             });
@@ -370,10 +425,6 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
         this.openMoveDialog(true);
     }
 
-    deleteSelected(): void {
-        this.confirmDelete(this.entries.filter((entry) => this.selection.has(entry.path)));
-    }
-
     uploadClicked(): void {
         document.getElementById('filesUploadInput')?.click();
     }
@@ -388,12 +439,17 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
         if (files.length === 0) {
             return;
         }
+        // Snapshot the destination once, so every file in this batch lands in
+        // the folder the user was looking at even if they navigate away while
+        // earlier files in the batch are still queued.
+        const destination = this.path;
         for (const file of files) {
             this.uploads.push({
                 id: this.uploadCounter++,
                 file,
                 name: file.name,
                 size: file.size,
+                destination,
                 state: 'queued',
                 progress: 0,
             });
@@ -402,6 +458,9 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
     }
 
     private pumpUploadQueue(): void {
+        if (this.destroyed) {
+            return;
+        }
         while (this.uploads.filter((task) => task.state === 'uploading').length < MAX_PARALLEL_UPLOADS) {
             const next = this.uploads.find((task) => task.state === 'queued');
             if (!next) {
@@ -413,7 +472,7 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
 
     private startUpload(task: UploadTask): void {
         task.state = 'uploading';
-        task.sub = this.files.upload(this.path, task.file).subscribe({
+        task.sub = this.files.upload(task.destination, task.file).subscribe({
             next: (event) => {
                 if (event.type === HttpEventType.UploadProgress && event.total) {
                     task.progress = Math.round(100 * event.loaded / event.total);
@@ -422,12 +481,17 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
             error: (err: FileStorageError) => {
                 task.state = 'error';
                 task.message = err.userMessage;
+                // A slot just freed up: start the next queued upload, and only
+                // then refresh the folder listing.
+                this.pumpUploadQueue();
                 this.scheduleReload();
             },
             complete: () => {
                 task.state = 'done';
                 task.progress = 100;
+                this.pumpUploadQueue();
                 this.scheduleReload();
+                this.changes.notifyChange();
             },
         });
     }
@@ -441,6 +505,9 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
 
     private dropTaskLater(task: UploadTask): void {
         setTimeout(() => {
+            if (this.destroyed) {
+                return;
+            }
             const idx = this.uploads.indexOf(task);
             if (idx >= 0) {
                 this.uploads.splice(idx, 1);
@@ -450,6 +517,9 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
     }
 
     private scheduleReload(): void {
+        if (this.destroyed) {
+            return;
+        }
         if (this.reloadTimer) {
             clearTimeout(this.reloadTimer);
         }
