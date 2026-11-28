@@ -17,6 +17,8 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
+import { STUB_MAT_ICON_REGISTRY } from './files-test-icon-registry';
+
 import { TestBed, ComponentFixture, fakeAsync, tick } from '@angular/core/testing';
 import { ApplicationRef } from '@angular/core';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
@@ -170,7 +172,8 @@ describe('FilesDeskComponent', () => {
                 MatTableModule,
                 MatTooltipModule,
             ],
-            providers: [{ provide: FileStorageService, useValue: mock }],
+            providers: [
+            STUB_MAT_ICON_REGISTRY, { provide: FileStorageService, useValue: mock }],
         });
         fixture = TestBed.createComponent(FilesDeskComponent);
         component = fixture.componentInstance;

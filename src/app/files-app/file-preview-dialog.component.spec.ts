@@ -17,6 +17,8 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
+import { STUB_MAT_ICON_REGISTRY } from './files-test-icon-registry';
+
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { Observable, of, throwError } from 'rxjs';
 
@@ -64,6 +66,7 @@ describe('FilePreviewDialogComponent', () => {
             declarations: [FilePreviewDialogComponent],
             imports: [MatButtonModule, MatDialogModule, MatIconModule],
             providers: [
+            STUB_MAT_ICON_REGISTRY, 
                 { provide: FileStorageService, useValue: mock },
                 { provide: MatDialogRef, useValue: { close: () => undefined } },
             ],

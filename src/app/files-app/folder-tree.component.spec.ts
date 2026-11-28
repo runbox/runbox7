@@ -17,6 +17,8 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
+import { STUB_MAT_ICON_REGISTRY } from './files-test-icon-registry';
+
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { Observable, of } from 'rxjs';
@@ -53,7 +55,8 @@ describe('FolderTreeComponent', () => {
         TestBed.configureTestingModule({
             declarations: [FolderTreeComponent],
             imports: [NoopAnimationsModule, MatTreeModule, MatIconModule, MatButtonModule],
-            providers: [{ provide: FileStorageService, useValue: mock }],
+            providers: [
+            STUB_MAT_ICON_REGISTRY, { provide: FileStorageService, useValue: mock }],
         });
         fixture = TestBed.createComponent(FolderTreeComponent);
         component = fixture.componentInstance;
