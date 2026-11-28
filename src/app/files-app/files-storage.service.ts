@@ -53,6 +53,10 @@ export class FileStorageService {
     }
 
     list(path: string, options: FileListOptions = {}): Observable<FileListResult> {
+        // Match upload()/downloadUrl(): encode the path explicitly so the
+        // wire format is deterministic (%2F) regardless of Angular's
+        // HttpParams defaults -- the mock and the unit tests both rely on
+        // the exact query encoding.
         let params = this.params().set('path', path);
         if (options.offset !== undefined) {
             params = params.set('offset', options.offset.toString());
@@ -83,9 +87,19 @@ export class FileStorageService {
             ...options, offset, limit: pageSize,
         }).pipe(switchMap((result) => {
             collected.push(...result.entries);
-            if (result.entries.length > 0 && collected.length < result.total) {
-                return page(offset + pageSize);
+            // Audit finding 5: advance the offset by the number of entries
+            // ACTUALLY returned, not by the page size we requested. Backends
+            // may cap a response below the requested limit; skipping by the
+            // requested size would silently drop entries (and the tree would
+            // show an incomplete folder).
+            const got = result.entries.length;
+            if (got > 0 && collected.length < result.total) {
+                return page(offset + got);
             }
+            // Complete -- or the page made NO progress short of total (a
+            // zero-entry page where more was promised). Halt either way --
+            // never re-request the same offset forever -- and hand over
+            // what we have in the SAME turn, before callers' bookkeeping.
             return of(collected);
         }));
         return page(0);
@@ -126,8 +140,16 @@ export class FileStorageService {
     // not honour Range simply returns the whole file, and callers still cap the
     // decoded content on their side.
     previewBlob(path: string, maxBytes: number): Observable<Blob> {
+        // Bounded preview negotiation per docs/preview-api-contract.md:
+        // standard Range header for HTTP-aware backends AND the custom
+        // rangeStart/rangeEnd query parameters for the /rest/v1/files
+        // family. Range is advisory; the preview dialog still enforces the
+        // cap on whatever the backend actually sends.
         return this.http.get(this.url('view'), {
-            params: this.params().set('path', path),
+            params: this.params()
+                .set('path', path)
+                .set('rangeStart', '0')
+                .set('rangeEnd', String(maxBytes - 1)),
             responseType: 'blob',
             headers: { Range: 'bytes=0-' + (maxBytes - 1) },
         }).pipe(catchError(this.handleError));

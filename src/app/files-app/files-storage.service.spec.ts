@@ -170,6 +170,11 @@ describe('FileStorageService', () => {
         const req = httpMock.expectOne((r) => r.url === '/rest/v1/files/view'
             && r.params.get('path') === '/docs/big.pdf');
         expect(req.request.headers.get('Range')).toBe('bytes=0-5242879');
+        // The custom query transport (docs/preview-api-contract.md) must be
+        // sent too, so backends that do not speak standard Range can still
+        // honour the bound.
+        expect(req.request.params.get('rangeStart')).toBe('0');
+        expect(req.request.params.get('rangeEnd')).toBe('5242879');
         expect(req.request.responseType).toBe('blob');
         req.flush(new Blob(['x'], { type: 'application/pdf' }));
         expect(responded).toBe(true);
