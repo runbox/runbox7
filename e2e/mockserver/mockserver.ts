@@ -1177,7 +1177,24 @@ END:VCALENDAR
                 response.setHeader('Content-Disposition',
                                    'attachment; filename="' + this.filesBaseName(path) + '"');
             }
-            response.end(node.data);
+            let data = node.data;
+            const range = request.headers['range'];
+            if (action === 'view' && typeof range === 'string') {
+                const m = /^bytes=(\d+)-(\d*)$/.exec(range);
+                if (m) {
+                    const buf = Buffer.isBuffer(node.data) ? node.data : Buffer.from(node.data || '');
+                    const start = parseInt(m[1], 10);
+                    const end = m[2] === '' ? buf.length - 1
+                        : Math.min(parseInt(m[2], 10), buf.length - 1);
+                    if (start <= end && start < buf.length) {
+                        response.statusCode = 206;
+                        response.setHeader('Content-Range',
+                                           'bytes ' + start + '-' + end + '/' + buf.length);
+                        data = buf.slice(start, end + 1);
+                    }
+                }
+            }
+            response.end(data);
             return;
         }
 
@@ -1230,6 +1247,10 @@ END:VCALENDAR
                 if (!dest || dest.type !== 'directory') {
                     return this.filesSendError(response, 404, 'Destination folder does not exist');
                 }
+                // Validate the WHOLE batch before mutating anything, so an
+                // invalid or overlapping selection can never leave a
+                // half-applied result (atomic).
+                const claimedTargets = new Set<string>();
                 for (const path of paths) {
                     if (!this.filesTree[path]) {
                         return this.filesSendError(response, 404, 'No such file or folder: ' + path);
@@ -1237,10 +1258,23 @@ END:VCALENDAR
                     if (path === '/' || path === destination || destination.indexOf(path + '/') === 0) {
                         return this.filesSendError(response, 400, 'Cannot move or copy a folder into itself');
                     }
+                    if (action === 'move') {
+                        for (const other of paths) {
+                            if (other !== path && other.indexOf(path + '/') === 0) {
+                                return this.filesSendError(response, 400,
+                                    'Cannot move a folder and one of its subfolders in the same batch');
+                            }
+                        }
+                    }
                     const target = this.filesJoin(destination, this.filesBaseName(path));
                     if (this.filesTree[target]) {
                         return this.filesSendError(response, 409, 'A file with that name already exists');
                     }
+                    if (claimedTargets.has(target)) {
+                        return this.filesSendError(response, 409,
+                            'Two selected items would use the same name in the destination');
+                    }
+                    claimedTargets.add(target);
                 }
                 for (const path of paths) {
                     const target = this.filesJoin(destination, this.filesBaseName(path));
