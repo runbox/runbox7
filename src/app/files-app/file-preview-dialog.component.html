@@ -17,6 +17,10 @@
   <pre *ngIf="kind === 'text' && textContent !== null" class="previewText">{{ textContent }}</pre>
   <p *ngIf="truncated" class="previewTruncated">Preview truncated - download the file to see all of it.</p>
 
+  <div *ngIf="tooLarge" class="previewUnsupported">
+    This file is too large to preview in the browser. You can download it instead.
+  </div>
+
   <div *ngIf="kind === 'none'" class="previewUnsupported">
     No in-browser preview is available for this file type. You can download it instead.
   </div>

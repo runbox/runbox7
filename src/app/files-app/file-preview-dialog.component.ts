@@ -19,12 +19,17 @@
 
 import { ChangeDetectorRef, Component, Inject, OnDestroy, OnInit } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
+import { Subscription } from 'rxjs';
 import { MatLegacyDialogRef as MatDialogRef,
     MAT_LEGACY_DIALOG_DATA as MAT_DIALOG_DATA } from '@angular/material/legacy-dialog';
 
 import { FileStorageService } from './files-storage.service';
 import { FileEntry, formatBytes, previewKindFor } from './files.model';
 
+// Hard caps applied *before* fetching, so a preview never pulls down an entire
+// arbitrarily-large file just to render a thumbnail or a text snippet.
+const MAX_INLINE_PREVIEW_BYTES = 5 * 1024 * 1024;
+const MAX_TEXT_PREVIEW_BYTES = 300000;
 const MAX_TEXT_PREVIEW_CHARS = 200000;
 
 @Component({
@@ -38,11 +43,14 @@ export class FilePreviewDialogComponent implements OnInit, OnDestroy {
     kind: 'image' | 'pdf' | 'text' | 'none';
     loading = false;
     error: string = null;
+    tooLarge = false;
     safeUrl: SafeResourceUrl = null;
     textContent: string = null;
     truncated = false;
 
     private objectUrl: string = null;
+    private subscription: Subscription = null;
+    private destroyed = false;
 
     constructor(
         @Inject(MAT_DIALOG_DATA) public entry: FileEntry,
@@ -54,22 +62,43 @@ export class FilePreviewDialogComponent implements OnInit, OnDestroy {
         this.kind = previewKindFor(entry.name);
     }
 
+    private byteCap(): number {
+        return this.kind === 'text' ? MAX_TEXT_PREVIEW_BYTES : MAX_INLINE_PREVIEW_BYTES;
+    }
+
     ngOnInit(): void {
         if (this.kind === 'none') {
             return;
         }
+        // Oversized files fall back to download without any transfer at all.
+        if (this.entry.size > this.byteCap()) {
+            this.tooLarge = true;
+            return;
+        }
         this.loading = true;
-        this.files.blob(this.entry.path).subscribe({
+        this.subscription = this.files.previewBlob(this.entry.path, this.byteCap()).subscribe({
             next: (blob) => {
+                if (this.destroyed) {
+                    return;
+                }
                 this.loading = false;
+                // The server may ignore Range; still treat "hit the cap" as
+                // truncation and cap the decoded text ourselves regardless.
+                const hitCap = blob.size >= this.byteCap();
                 if (this.kind === 'text') {
                     blob.text().then((text) => {
-                        this.truncated = text.length > MAX_TEXT_PREVIEW_CHARS;
+                        if (this.destroyed) {
+                            return;
+                        }
+                        this.truncated = hitCap || text.length > MAX_TEXT_PREVIEW_CHARS;
                         this.textContent = text.substring(0, MAX_TEXT_PREVIEW_CHARS);
                         // Blob.text() resolves outside Angular's zone, so trigger
-                        // change detection manually once the contents arrive
+                        // change detection manually once the contents arrive.
                         this.cdr.detectChanges();
                     }, () => {
+                        if (this.destroyed) {
+                            return;
+                        }
                         this.error = 'Could not read the file contents';
                         this.cdr.detectChanges();
                     });
@@ -81,6 +110,9 @@ export class FilePreviewDialogComponent implements OnInit, OnDestroy {
                 }
             },
             error: () => {
+                if (this.destroyed) {
+                    return;
+                }
                 this.loading = false;
                 this.error = 'Could not load the file for preview';
             },
@@ -88,8 +120,11 @@ export class FilePreviewDialogComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
+        this.destroyed = true;
+        this.subscription?.unsubscribe();
         if (this.objectUrl) {
             URL.revokeObjectURL(this.objectUrl);
+            this.objectUrl = null;
         }
     }
 

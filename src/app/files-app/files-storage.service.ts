@@ -19,8 +19,8 @@
 
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpEvent, HttpErrorResponse, HttpParams, HttpRequest } from '@angular/common/http';
-import { Observable, throwError } from 'rxjs';
-import { catchError, map } from 'rxjs/operators';
+import { Observable, of, throwError } from 'rxjs';
+import { catchError, map, switchMap } from 'rxjs/operators';
 
 import {
     FileEntry,
@@ -73,6 +73,24 @@ export class FileStorageService {
         );
     }
 
+    // Enumerates *every* entry of a directory by paging through the list
+    // endpoint until the reported total is reached. Used by the folder tree,
+    // which must not stop at the first page the way a visible list may.
+    listAll(path: string, options: FileListOptions = {}): Observable<FileEntry[]> {
+        const pageSize = options.limit && options.limit > 0 ? options.limit : 200;
+        const collected: FileEntry[] = [];
+        const page = (offset: number): Observable<FileEntry[]> => this.list(path, {
+            ...options, offset, limit: pageSize,
+        }).pipe(switchMap((result) => {
+            collected.push(...result.entries);
+            if (result.entries.length > 0 && collected.length < result.total) {
+                return page(offset + pageSize);
+            }
+            return of(collected);
+        }));
+        return page(0);
+    }
+
     mkdir(path: string): Observable<unknown> {
         return this.http.post(this.url('mkdir'), { path }).pipe(catchError(this.handleError));
     }
@@ -101,6 +119,18 @@ export class FileStorageService {
             { reportProgress: true },
         );
         return this.http.request<UploadResult>(request).pipe(catchError(this.handleError));
+    }
+
+    // Fetches at most maxBytes of a file. Sent as an HTTP Range request so a
+    // bounded preview never transfers more than it needs; a backend that does
+    // not honour Range simply returns the whole file, and callers still cap the
+    // decoded content on their side.
+    previewBlob(path: string, maxBytes: number): Observable<Blob> {
+        return this.http.get(this.url('view'), {
+            params: this.params().set('path', path),
+            responseType: 'blob',
+            headers: { Range: 'bytes=0-' + (maxBytes - 1) },
+        }).pipe(catchError(this.handleError));
     }
 
     blob(path: string): Observable<Blob> {

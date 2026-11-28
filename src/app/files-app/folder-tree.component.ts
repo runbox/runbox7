@@ -17,11 +17,13 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
-import { Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
+import { Component, EventEmitter, Input, OnDestroy, OnInit, Output } from '@angular/core';
 import { NestedTreeControl } from '@angular/cdk/tree';
 import { MatTreeNestedDataSource } from '@angular/material/tree';
+import { Subscription } from 'rxjs';
 
 import { FileStorageService } from './files-storage.service';
+import { FilesChangesService } from './files-changes.service';
 import { FileEntry } from './files.model';
 
 export interface DirectoryNode {
@@ -47,19 +49,38 @@ function toNode(entry: FileEntry): DirectoryNode {
     selector: 'folder-tree',
     templateUrl: 'folder-tree.component.html',
 })
-export class FolderTreeComponent implements OnInit {
+export class FolderTreeComponent implements OnInit, OnDestroy {
     @Input() currentPath = '/';
     @Output() navigate = new EventEmitter<string>();
 
     treeControl = new NestedTreeControl<DirectoryNode>((node) => node.children);
     dataSource = new MatTreeNestedDataSource<DirectoryNode>();
 
-    constructor(private files: FileStorageService) { }
+    private subs = new Subscription();
+
+    constructor(
+        private files: FileStorageService,
+        private changes: FilesChangesService,
+    ) { }
 
     ngOnInit(): void {
-        this.files.list('/').subscribe({
-            next: (result) => {
-                this.dataSource.data = result.entries
+        this.reloadTree();
+        // Any successful Files mutation (create/rename/move/copy/delete/upload)
+        // invalidates cached tree children, so rebuild from the root. A rename
+        // of an already-expanded folder then shows the new name.
+        this.subs.add(this.changes.changes$.subscribe(() => this.reloadTree()));
+    }
+
+    ngOnDestroy(): void {
+        this.subs.unsubscribe();
+    }
+
+    private reloadTree(): void {
+        // Enumerate *every* directory, not just the first page: a folder can
+        // hold far more subfolders than the list endpoint returns per page.
+        this.files.listAll('/').subscribe({
+            next: (entries) => {
+                this.dataSource.data = entries
                     .filter((entry) => entry.type === 'directory')
                     .map(toNode);
             },
@@ -75,9 +96,9 @@ export class FolderTreeComponent implements OnInit {
         if (node.loaded || !node.hasChildren) {
             return;
         }
-        this.files.list(node.path).subscribe({
-            next: (result) => {
-                node.children = result.entries
+        this.files.listAll(node.path).subscribe({
+            next: (entries) => {
+                node.children = entries
                     .filter((entry) => entry.type === 'directory')
                     .map(toNode);
                 node.loaded = true;
