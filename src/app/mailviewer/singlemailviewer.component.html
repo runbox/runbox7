@@ -412,7 +412,7 @@
                     <button mat-icon-button
                       (click)="downloadAttachmentFromServer(i);$event.stopPropagation()"
                     ><mat-icon svgIcon="cloud-download"></mat-icon></button>
-                    <button mat-icon-button class="saveToFilesButton"
+                    <button *ngIf="filesNative" mat-icon-button class="saveToFilesButton"
                       matTooltip="Save to Files"
                       (click)="saveAttachmentToFiles(i);$event.stopPropagation()"
                     ><mat-icon svgIcon="content-save"></mat-icon></button>

@@ -42,6 +42,7 @@ import { MessageListService } from '../rmmapi/messagelist.service';
 import { MessageTableRowTool} from '../messagetable/messagetablerow';
 import { DefaultPrefGroups, PreferencesService } from '../common/preferences.service';
 import { objectEqualWithKeys } from '../common/util';
+import { FilesAvailabilityService } from '../files-app/files-availability.service';
 
 declare const MailParser;
 
@@ -75,6 +76,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
     public savingInProgress = false;
     // public uploadprogress: number = null;
     public uploadingFiles: File[] = [];
+    public filesNative = false;
     public uploadRequest: Subscription = null;
     public saved: Date = null;
     public tinymce_plugin: TinyMCEPlugin;
@@ -113,6 +115,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
         recipientservice: RecipientsService,
         public preferenceService: PreferencesService,
         private _ngZone: NgZone,
+        private filesAvail: FilesAvailabilityService,
     ) {
         this.tinymce_plugin = new TinyMCEPlugin();
         this.editorId = 'tinymceinstance_' + (ComposeComponent.tinymceinstancecount++);
@@ -128,6 +131,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
     }
 
     ngOnInit() {
+        this.filesAvail.available$.subscribe((v) => this.filesNative = v);
         if (this.model.isUnsaved()) {
             this.editing = true;
             this.isUnsaved = true;
@@ -395,18 +399,26 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
             if (!selected) {
                 return;
             }
+            // Fetch every selected file first, then attach them in a single
+            // batched uploadFiles() call. Calling uploadFiles() once per file
+            // lets concurrent calls clobber the shared uploadRequest /
+            // uploadingFiles / uploadProgress state.
+            const toAttach: File[] = [];
             for (const entry of selected) {
                 try {
                     const blob = await this.http.get(
                         '/rest/v1/files/view?path=' + encodeURIComponent(entry.path),
                         { responseType: 'blob' }
                     ).toPromise();
-                    this.uploadFiles([new File([blob], entry.name, {
+                    toAttach.push(new File([blob], entry.name, {
                         type: blob.type || 'application/octet-stream',
-                    })]);
+                    }));
                 } catch (error) {
                     this.snackBar.open(`Could not fetch "${entry.name}" from Files`, 'OK');
                 }
+            }
+            if (toAttach.length > 0) {
+                this.uploadFiles(toAttach);
             }
         });
     }

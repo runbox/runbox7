@@ -18,6 +18,7 @@
 // ---------- END RUNBOX LICENSE ----------
 
 import { catchError, map } from 'rxjs/operators';
+import { FilesAvailabilityService } from '../files-app/files-availability.service';
 import {
   Component, Input, OnInit, Output, EventEmitter, ViewChild,
   ViewChildren,
@@ -107,6 +108,7 @@ export class SingleMailViewerComponent implements OnInit, DoCheck, AfterViewInit
   public mailContentHTMLWithImages: string = null;
   public mailContentHTMLWithoutImages: string = null;
   public fullMailDownloaded = false;
+  public filesNative = false;
 
   public showHTMLDecision = 'dontask';
   public showImagesDecision = 'dontask';
@@ -140,6 +142,7 @@ export class SingleMailViewerComponent implements OnInit, DoCheck, AfterViewInit
     private router: Router,
     private supportSnackBar: RunboxContactSupportSnackBar,
     private snackBar: MatSnackBar,
+    private filesAvail: FilesAvailabilityService,
     private contactsservice: ContactsService,
     private preferenceService: PreferencesService,
   ) {
@@ -264,6 +267,7 @@ export class SingleMailViewerComponent implements OnInit, DoCheck, AfterViewInit
   }
 
   public ngOnInit() {
+    this.filesAvail.available$.subscribe((v) => this.filesNative = v);
     this.messageActionsHandler.mailViewerComponent = this;
     // this.showHTMLDecision = localStorage.getItem(showHtmlDecisionKey);
     // Update 2020-12, now preferring resizerPercentageKey
