@@ -1281,6 +1281,27 @@ END:VCALENDAR
                     }
                     claimedTargets.add(target);
                 }
+                // Audit round 4 (F1): a copy allocates NEW bytes and must
+                // respect the quota the /quota endpoint advertises, exactly
+                // like upload does: charge the WHOLE batch -- nested
+                // folders included -- before touching the tree, so an
+                // over-quota copy changes nothing at all. A move allocates
+                // no new bytes (they are already counted).
+                if (action === 'copy') {
+                    let additional = 0;
+                    for (const path of paths) {
+                        for (const sub of this.filesSubtree(path)) {
+                            const node = this.filesTree[sub];
+                            if (node && node.type === 'file') {
+                                additional += Number(node.size) || 0;
+                            }
+                        }
+                    }
+                    if (this.filesUsedBytes() + additional > MockServer.FILES_QUOTA_BYTES) {
+                        return this.filesSendError(response, 413,
+                            'Not enough disk space (quota exceeded)');
+                    }
+                }
                 for (const path of paths) {
                     const target = this.filesJoin(destination, this.filesBaseName(path));
                     if (action === 'move') {
