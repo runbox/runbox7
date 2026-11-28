@@ -1,0 +1,18 @@
+#filesMoveDialogContent {
+    min-width: min(80vw, 360px);
+    max-height: 60vh;
+    overflow: auto;
+}
+
+#moveDestinationRoot {
+    margin-bottom: 8px;
+}
+
+#moveDestinationRoot.selectedFolder {
+    background: rgba(63, 81, 181, 0.12);
+}
+
+.destinationLabel {
+    margin-top: 12px;
+    font-size: 13px;
+}

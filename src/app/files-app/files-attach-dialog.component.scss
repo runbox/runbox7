@@ -1,0 +1,36 @@
+.attachDialogContent {
+    min-width: min(80vw, 480px);
+    max-height: 60vh;
+    overflow: auto;
+}
+
+.attachDialogContent table {
+    width: 100%;
+}
+
+.attachRow {
+    cursor: pointer;
+}
+
+.attachRow.rowSelected {
+    background: rgba(63, 81, 181, 0.08);
+}
+
+.attachEmpty {
+    padding: 20px;
+    color: rgba(0, 0, 0, 0.54);
+}
+
+.attachCount {
+    color: rgba(0, 0, 0, 0.54);
+}
+
+.toolbarSpacer {
+    flex-grow: 1;
+}
+
+@media (max-width: 600px) {
+    .attachDialogContent {
+        max-height: 70vh;
+    }
+}

@@ -1,0 +1,18 @@
+<h2 mat-dialog-title>{{ params.action === 'copy' ? 'Copy' : 'Move' }} {{ params.count }} item(s)</h2>
+
+<mat-dialog-content id="filesMoveDialogContent">
+  <p>Choose the destination folder:</p>
+  <button mat-stroked-button id="moveDestinationRoot" (click)="navigate('/')"
+          [class.selectedFolder]="destination === '/'">Files (root)</button>
+  <folder-tree [currentPath]="destination" (navigate)="navigate($event)"></folder-tree>
+  <p class="destinationLabel">Destination: <strong id="moveDestinationLabel">{{ destination }}</strong></p>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button mat-stroked-button id="moveCancelButton" (click)="cancel()">Cancel</button>
+  <button mat-raised-button id="moveConfirmButton"
+          [disabled]="!isValidDestination()"
+          (click)="confirmSelection()">
+    {{ params.action === 'copy' ? 'Copy here' : 'Move here' }}
+  </button>
+</mat-dialog-actions>

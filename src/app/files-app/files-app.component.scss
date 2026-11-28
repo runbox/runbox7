@@ -1,0 +1,24 @@
+.filesApp {
+    height: calc(100vh - 110px);
+}
+
+#sideMenu {
+    min-width: 220px;
+}
+
+#filesMenuToggle {
+    margin: 8px;
+}
+
+.sideNavHeader {
+    padding: 8px 16px 0 16px;
+    margin: 0;
+}
+
+treeFolder, .treeFolder {
+    font-size: 14px;
+}
+
+.selectedFolder {
+    background: rgba(63, 81, 181, 0.12);
+}

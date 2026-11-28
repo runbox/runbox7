@@ -1,0 +1,143 @@
+// --------- BEGIN RUNBOX LICENSE ---------
+// Copyright (C) 2016-2018 Runbox Solutions AS (runbox.com).
+//
+// This file is part of Runbox 7.
+//
+// Runbox 7 is free software: You can redistribute it and/or modify it
+// under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Runbox 7 is distributed in the hope that it will be useful, but
+// WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
+// ---------- END RUNBOX LICENSE ----------
+
+import { Injectable } from '@angular/core';
+import { HttpClient, HttpEvent, HttpErrorResponse, HttpParams, HttpRequest } from '@angular/common/http';
+import { Observable, throwError } from 'rxjs';
+import { catchError, map } from 'rxjs/operators';
+
+import {
+    FileEntry,
+    FileListOptions,
+    FileListResult,
+    FileQuota,
+    FileStorageError,
+    UploadResult,
+} from './files.model';
+
+export interface FileStorageSettings {
+    apiRoot: string;
+}
+
+// Protocol-agnostic client for the Files storage REST contract
+// (see docs/files-rest-api.openapi.yaml). A WebDAV-backed production
+// implementation only needs to serve the same shapes here.
+@Injectable({ providedIn: 'root' })
+export class FileStorageService {
+    private settings: FileStorageSettings = { apiRoot: '/rest/v1/files' };
+
+    constructor(private http: HttpClient) { }
+
+    private url(operation: string): string {
+        return this.settings.apiRoot + '/' + operation;
+    }
+
+    private params(): HttpParams {
+        return new HttpParams();
+    }
+
+    list(path: string, options: FileListOptions = {}): Observable<FileListResult> {
+        let params = this.params().set('path', path);
+        if (options.offset !== undefined) {
+            params = params.set('offset', options.offset.toString());
+        }
+        if (options.limit !== undefined) {
+            params = params.set('limit', options.limit.toString());
+        }
+        if (options.search) {
+            params = params.set('search', options.search);
+        }
+        if (options.sort) {
+            params = params.set('sort', options.sort);
+            params = params.set('order', options.order || 'asc');
+        }
+        return this.http.get(this.url('list'), { params }).pipe(
+            map((res: any) => res.result as FileListResult),
+            catchError(this.handleError),
+        );
+    }
+
+    mkdir(path: string): Observable<unknown> {
+        return this.http.post(this.url('mkdir'), { path }).pipe(catchError(this.handleError));
+    }
+
+    rename(path: string, newName: string): Observable<unknown> {
+        return this.http.post(this.url('rename'), { path, newName }).pipe(catchError(this.handleError));
+    }
+
+    move(paths: string[], destination: string): Observable<unknown> {
+        return this.http.post(this.url('move'), { paths, destination }).pipe(catchError(this.handleError));
+    }
+
+    copy(paths: string[], destination: string): Observable<unknown> {
+        return this.http.post(this.url('copy'), { paths, destination }).pipe(catchError(this.handleError));
+    }
+
+    remove(paths: string[]): Observable<unknown> {
+        return this.http.post(this.url('delete'), { paths }).pipe(catchError(this.handleError));
+    }
+
+    upload(path: string, file: File): Observable<HttpEvent<UploadResult>> {
+        const data = new FormData();
+        data.append('file', file, file.name);
+        const request = new HttpRequest(
+            'POST', this.url('upload') + '?path=' + encodeURIComponent(path), data,
+            { reportProgress: true },
+        );
+        return this.http.request<UploadResult>(request).pipe(catchError(this.handleError));
+    }
+
+    blob(path: string): Observable<Blob> {
+        return this.http.get(this.url('view'), {
+            params: this.params().set('path', path),
+            responseType: 'blob',
+        }).pipe(catchError(this.handleError));
+    }
+
+    quota(): Observable<FileQuota> {
+        return this.http.get(this.url('quota')).pipe(
+            map((res: any) => res.result as FileQuota),
+            catchError(this.handleError),
+        );
+    }
+
+    downloadUrl(path: string): string {
+        return this.url('download') + '?path=' + encodeURIComponent(path);
+    }
+
+    // Turns HTTP failures into actionable user-facing messages
+    private handleError(response: HttpErrorResponse): Observable<never> {
+        let message = 'File operation failed';
+        if (response.status === 0) {
+            message = 'Network error - the file storage server could not be reached';
+        } else if (response.error && typeof response.error === 'object' && response.error.msg) {
+            message = response.error.msg;
+        } else if (response.error instanceof Blob) {
+            message = 'File operation failed (HTTP ' + response.status + ')';
+        } else if (response.statusText) {
+            message = response.statusText;
+        }
+        return throwError(() => new FileStorageError(message, response.status));
+    }
+}
+
+// Helper kept out of the service so dialogs can reuse it without HttpClient
+export function entriesToNames(entries: FileEntry[]): string[] {
+    return entries.map((entry) => entry.name);
+}

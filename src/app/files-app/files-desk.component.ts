@@ -1,0 +1,484 @@
+// --------- BEGIN RUNBOX LICENSE ---------
+// Copyright (C) 2016-2018 Runbox Solutions AS (runbox.com).
+//
+// This file is part of Runbox 7.
+//
+// Runbox 7 is free software: You can redistribute it and/or modify it
+// under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Runbox 7 is distributed in the hope that it will be useful, but
+// WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
+// ---------- END RUNBOX LICENSE ----------
+
+import {
+    Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild,
+} from '@angular/core';
+import { MatLegacyDialog as MatDialog } from '@angular/material/legacy-dialog';
+import { MatLegacyPaginator as MatPaginator } from '@angular/material/legacy-paginator';
+import { MatLegacySnackBar as MatSnackBar } from '@angular/material/legacy-snack-bar';
+import { MatSort } from '@angular/material/sort';
+import { HttpEventType } from '@angular/common/http';
+import { Subscription, Subject } from 'rxjs';
+import { debounceTime } from 'rxjs/operators';
+
+import { ConfirmDialog } from '../dialog/confirmdialog.component';
+import { SimpleInputDialog, SimpleInputDialogParams } from '../dialog/simpleinput.dialog';
+import { FileStorageService } from './files-storage.service';
+import { FilePreviewDialogComponent } from './file-preview-dialog.component';
+import { FilesMoveDialogComponent } from './files-move-dialog.component';
+import {
+    FileEntry, FileQuota, FileStorageError, formatBytes, joinPath, previewKindFor,
+} from './files.model';
+
+export interface UploadTask {
+    id: number;
+    file: File;
+    name: string;
+    size: number;
+    state: 'queued' | 'uploading' | 'done' | 'error' | 'cancelled';
+    progress: number;
+    message?: string;
+    sub?: Subscription;
+}
+
+export interface Crumb {
+    name: string;
+    path: string;
+}
+
+const MAX_PARALLEL_UPLOADS = 4;
+
+@Component({
+    // eslint-disable-next-line @angular-eslint/component-selector
+    selector: 'files-desk',
+    templateUrl: 'files-desk.component.html',
+    styleUrls: ['files-desk.component.scss'],
+})
+export class FilesDeskComponent implements OnChanges, OnDestroy {
+    @Input() path = '/';
+    @Output() pathChange = new EventEmitter<string>();
+
+    @ViewChild(MatSort, { static: false }) set sort(sort: MatSort) {
+        if (sort) {
+            this.subscriptions.add(sort.sortChange.subscribe(() => {
+                this.sortField = sort.active === 'size' ? 'size' : sort.active === 'modified' ? 'mtime' : 'name';
+                this.sortOrder = sort.direction === 'desc' ? 'desc' : 'asc';
+                this.page = 0;
+                this.reload();
+            }));
+        }
+    }
+    @ViewChild(MatPaginator, { static: false }) set paginator(paginator: MatPaginator) {
+        if (this.paginatorSubscription) {
+            this.paginatorSubscription.unsubscribe();
+        }
+        if (paginator) {
+            this.paginatorSubscription = paginator.page.subscribe((pageEvent) => {
+                this.page = pageEvent.pageIndex;
+                this.reload();
+            });
+        }
+    }
+    private paginatorSubscription: Subscription = null;
+
+    entries: FileEntry[] = [];
+    total = 0;
+    page = 0;
+    pageSize = 25;
+    loading = false;
+    error: string = null;
+    search = '';
+    searchInput = new Subject<string>();
+    selection = new Set<string>();
+    uploads: UploadTask[] = [];
+    dragging = false;
+    quota: FileQuota = null;
+    displayedColumns = ['select', 'name', 'size', 'modified', 'actions'];
+    sortField: 'name' | 'size' | 'mtime' = 'name';
+    sortOrder: 'asc' | 'desc' = 'asc';
+    fmt = formatBytes;
+
+    private uploadCounter = 0;
+    private reloadTimer: ReturnType<typeof setTimeout> = null;
+    private subscriptions = new Subscription();
+
+    constructor(
+        private files: FileStorageService,
+        private dialog: MatDialog,
+        private snackbar: MatSnackBar,
+    ) {
+        this.subscriptions.add(
+            this.searchInput.pipe(debounceTime(400)).subscribe((value: string) => {
+                this.search = value;
+                this.page = 0;
+                this.reload();
+            }),
+        );
+    }
+
+    ngOnChanges(changes: SimpleChanges): void {
+        if (changes.path) {
+            this.selection.clear();
+            this.reload();
+        }
+    }
+
+    ngOnDestroy(): void {
+        this.uploads.forEach((task) => task.sub?.unsubscribe());
+        this.subscriptions.unsubscribe();
+        if (this.reloadTimer) {
+            clearTimeout(this.reloadTimer);
+        }
+    }
+
+    get pathSegments(): Crumb[] {
+        const segments: Crumb[] = [];
+        let current = '';
+        for (const part of this.path.split('/')) {
+            if (!part) {
+                continue;
+            }
+            current += '/' + part;
+            segments.push({ name: part, path: current });
+        }
+        return segments;
+    }
+
+    reload(): void {
+        this.loading = true;
+        this.error = null;
+        this.files.list(this.path, {
+            offset: this.page * this.pageSize,
+            limit: this.pageSize,
+            search: this.search || undefined,
+            sort: this.sortField,
+            order: this.sortOrder,
+        }).subscribe({
+            next: (result) => {
+                this.entries = result.entries;
+                this.total = result.total;
+                this.loading = false;
+            },
+            error: (err: FileStorageError) => {
+                this.entries = [];
+                this.total = 0;
+                this.error = err.userMessage;
+                this.loading = false;
+            },
+        });
+        this.files.quota().subscribe({
+            next: (quota) => this.quota = quota,
+            error: () => this.quota = null,
+        });
+    }
+
+    navigate(path: string): void {
+        this.search = '';
+        this.searchInput.next('');
+        if (path !== this.path) {
+            this.pathChange.emit(path);
+        } else {
+            this.reload();
+        }
+    }
+
+    clearSearch(): void {
+        this.search = '';
+        this.searchInput.next('');
+    }
+
+    isDirectory(entry: FileEntry): boolean {
+        return entry.type === 'directory';
+    }
+
+    trackByPath(index: number, entry: FileEntry): string {
+        return entry.path;
+    }
+
+    formatSize(entry: FileEntry): string {
+        return this.isDirectory(entry) ? '-' : formatBytes(entry.size);
+    }
+
+    rowClick(entry: FileEntry): void {
+        if (this.isDirectory(entry)) {
+            this.navigate(entry.path);
+        } else {
+            this.openFile(entry);
+        }
+    }
+
+    openFile(entry: FileEntry): void {
+        if (previewKindFor(entry.name) !== 'none') {
+            this.preview(entry);
+        } else {
+            this.download(entry);
+        }
+    }
+
+    toggleSelected(entry: FileEntry, checked: boolean): void {
+        if (checked) {
+            this.selection.add(entry.path);
+        } else {
+            this.selection.delete(entry.path);
+        }
+    }
+
+    toggleAllSelected(checked: boolean): void {
+        for (const entry of this.entries) {
+            if (checked) {
+                this.selection.add(entry.path);
+            } else {
+                this.selection.delete(entry.path);
+            }
+        }
+    }
+
+    allSelected(): boolean {
+        return this.entries.length > 0 && this.entries.every((entry) => this.selection.has(entry.path));
+    }
+
+    selectedPaths(): string[] {
+        return Array.from(this.selection);
+    }
+
+    clearSelection(): void {
+        this.selection.clear();
+    }
+
+    download(entry: FileEntry): void {
+        const anchor = document.createElement('a');
+        anchor.href = this.files.downloadUrl(entry.path);
+        anchor.download = entry.name;
+        anchor.click();
+    }
+
+    preview(entry: FileEntry): void {
+        this.dialog.open(FilePreviewDialogComponent, {
+            data: entry,
+            width: 'min(90vw, 900px)',
+            maxHeight: '90vh',
+        });
+    }
+
+    createFolder(): void {
+        const ref = this.dialog.open(SimpleInputDialog, {
+            data: new SimpleInputDialogParams(
+                'New folder', 'Folder name:', 'My Documents',
+                (value) => !!value && this.isValidName(value),
+            ),
+        });
+        ref.afterClosed().subscribe((name: string) => {
+            if (!name) {
+                return;
+            }
+            this.files.mkdir(joinPath(this.path, name)).subscribe({
+                next: () => this.reload(),
+                error: (err: FileStorageError) => this.reportError(err.userMessage),
+            });
+        });
+    }
+
+    rename(entry: FileEntry): void {
+        const ref = this.dialog.open(SimpleInputDialog, {
+            data: new SimpleInputDialogParams(
+                'Rename "' + entry.name + '"', 'New name:', entry.name,
+                (value) => !!value && value !== entry.name && this.isValidName(value),
+            ),
+        });
+        ref.afterClosed().subscribe((name: string) => {
+            if (!name) {
+                return;
+            }
+            this.files.rename(entry.path, name).subscribe({
+                next: () => this.reload(),
+                error: (err: FileStorageError) => this.reportError(err.userMessage),
+            });
+        });
+    }
+
+    moveSelectionTo(destination: string): void {
+        this.files.move(this.selectedPaths(), destination).subscribe({
+            next: () => {
+                this.selection.clear();
+                this.reload();
+            },
+            error: (err: FileStorageError) => this.reportError(err.userMessage),
+        });
+    }
+
+    copySelectionTo(destination: string): void {
+        this.files.copy(this.selectedPaths(), destination).subscribe({
+            next: () => this.reload(),
+            error: (err: FileStorageError) => this.reportError(err.userMessage),
+        });
+    }
+
+    openMoveDialog(copy: boolean): void {
+        const ref = this.dialog.open(FilesMoveDialogComponent, {
+            data: { currentPath: this.path, action: copy ? 'copy' : 'move', count: this.selection.size },
+            width: 'min(90vw, 450px)',
+        });
+        ref.afterClosed().subscribe((destination: string) => {
+            if (!destination) {
+                return;
+            }
+            if (copy) {
+                this.copySelectionTo(destination);
+            } else {
+                this.moveSelectionTo(destination);
+            }
+        });
+    }
+
+    confirmDelete(entries: FileEntry[]): void {
+        const ref = this.dialog.open(ConfirmDialog);
+        ref.componentInstance.title = entries.length === 1
+            ? 'Delete "' + entries[0].name + '"?' : 'Delete ' + entries.length + ' items?';
+        ref.componentInstance.question = 'Deleted files cannot be recovered.';
+        ref.componentInstance.yesOptionTitle = 'Delete';
+        ref.componentInstance.noOptionTitle = 'Cancel';
+        ref.afterClosed().subscribe((confirmed: boolean) => {
+            if (!confirmed) {
+                return;
+            }
+            this.files.remove(entries.map((entry) => entry.path)).subscribe({
+                next: () => {
+                    this.selection.clear();
+                    this.reload();
+                },
+                error: (err: FileStorageError) => this.reportError(err.userMessage),
+            });
+        });
+    }
+
+    moveOne(entry: FileEntry): void {
+        this.selection.clear();
+        this.selection.add(entry.path);
+        this.openMoveDialog(false);
+    }
+
+    copyOne(entry: FileEntry): void {
+        this.selection.clear();
+        this.selection.add(entry.path);
+        this.openMoveDialog(true);
+    }
+
+    deleteSelected(): void {
+        this.confirmDelete(this.entries.filter((entry) => this.selection.has(entry.path)));
+    }
+
+    uploadClicked(): void {
+        document.getElementById('filesUploadInput')?.click();
+    }
+
+    onFilesUploaded(event: Event): void {
+        const input = event.target as HTMLInputElement;
+        this.uploadFiles(Array.from(input.files));
+        input.value = '';
+    }
+
+    uploadFiles(files: File[]): void {
+        if (files.length === 0) {
+            return;
+        }
+        for (const file of files) {
+            this.uploads.push({
+                id: this.uploadCounter++,
+                file,
+                name: file.name,
+                size: file.size,
+                state: 'queued',
+                progress: 0,
+            });
+        }
+        this.pumpUploadQueue();
+    }
+
+    private pumpUploadQueue(): void {
+        while (this.uploads.filter((task) => task.state === 'uploading').length < MAX_PARALLEL_UPLOADS) {
+            const next = this.uploads.find((task) => task.state === 'queued');
+            if (!next) {
+                break;
+            }
+            this.startUpload(next);
+        }
+    }
+
+    private startUpload(task: UploadTask): void {
+        task.state = 'uploading';
+        task.sub = this.files.upload(this.path, task.file).subscribe({
+            next: (event) => {
+                if (event.type === HttpEventType.UploadProgress && event.total) {
+                    task.progress = Math.round(100 * event.loaded / event.total);
+                }
+            },
+            error: (err: FileStorageError) => {
+                task.state = 'error';
+                task.message = err.userMessage;
+                this.scheduleReload();
+            },
+            complete: () => {
+                task.state = 'done';
+                task.progress = 100;
+                this.scheduleReload();
+            },
+        });
+    }
+
+    cancelUpload(task: UploadTask): void {
+        task.sub?.unsubscribe();
+        task.state = 'cancelled';
+        task.message = 'Cancelled';
+        this.dropTaskLater(task);
+    }
+
+    private dropTaskLater(task: UploadTask): void {
+        setTimeout(() => {
+            const idx = this.uploads.indexOf(task);
+            if (idx >= 0) {
+                this.uploads.splice(idx, 1);
+            }
+            this.pumpUploadQueue();
+        }, 2000);
+    }
+
+    private scheduleReload(): void {
+        if (this.reloadTimer) {
+            clearTimeout(this.reloadTimer);
+        }
+        this.reloadTimer = setTimeout(() => this.reload(), 500);
+    }
+
+    onDragOver(event: DragEvent): void {
+        event.preventDefault();
+        this.dragging = true;
+    }
+
+    onDragLeave(event: DragEvent): void {
+        const to = event.relatedTarget as Node;
+        if (!(event.currentTarget as Node).contains(to)) {
+            this.dragging = false;
+        }
+    }
+
+    onDrop(event: DragEvent): void {
+        event.preventDefault();
+        this.dragging = false;
+        this.uploadFiles(Array.from(event.dataTransfer.files));
+    }
+
+    isValidName(name: string): boolean {
+        return name.indexOf('/') < 0 && name !== '.' && name !== '..' && name.length < 200;
+    }
+
+    reportError(message: string): void {
+        this.snackbar.open(message, 'Dismiss', { duration: 8000 });
+    }
+}
