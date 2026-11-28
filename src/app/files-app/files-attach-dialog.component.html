@@ -50,7 +50,7 @@
   </table>
 
   <mat-paginator *ngIf="total > pageSize" [length]="total" [pageSize]="pageSize"
-                 [pageIndex]="page" (page)="onPage($event.pageIndex)"
+                 [pageIndex]="page" (page)="onPage($event)"
                  aria-label="Select page of files"></mat-paginator>
 </mat-dialog-content>
 

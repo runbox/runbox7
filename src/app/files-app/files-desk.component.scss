@@ -161,3 +161,11 @@ table#filesTable {
         max-width: 110px;
     }
 }
+
+/* While a new listing request is in flight the rows on screen belong to the
+ * previous page/size: make them inert so a click cannot act on stale state. */
+.rowsPending ::ng-deep .mat-row,
+.rowsPending .fileRow {
+    pointer-events: none;
+    opacity: 0.55;
+}

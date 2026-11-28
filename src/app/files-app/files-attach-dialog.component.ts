@@ -25,7 +25,7 @@ import { MatLegacyButtonModule as MatButtonModule } from '@angular/material/lega
 import { MatLegacyCheckboxModule as MatCheckboxModule } from '@angular/material/legacy-checkbox';
 import { MatLegacyDialogModule as MatDialogModule } from '@angular/material/legacy-dialog';
 import { MatLegacyDialogRef as MatDialogRef } from '@angular/material/legacy-dialog';
-import { MatLegacyPaginatorModule as MatPaginatorModule } from '@angular/material/legacy-paginator';
+import { MatLegacyPaginatorModule as MatPaginatorModule, LegacyPageEvent as PageEvent } from '@angular/material/legacy-paginator';
 import { MatLegacyProgressBarModule as MatProgressBarModule } from '@angular/material/legacy-progress-bar';
 import { MatLegacyTableModule as MatTableModule } from '@angular/material/legacy-table';
 
@@ -139,8 +139,23 @@ export class FilesAttachDialogComponent implements OnInit, OnDestroy {
         this.reload();
     }
 
-    onPage(pageIndex: number): void {
-        this.page = pageIndex;
+    // Audit finding 2 (attach picker variant): the paginator PageEvent also
+    // carries pageSize -- it used to be discarded, so switching 25/50/100 kept
+    // requesting 25 rows. Apply the size, re-clamp the page against the
+    // current total, and refuse to overlap folder requests in flight.
+    onPage(pageEvent: PageEvent): void {
+        if (typeof pageEvent.pageSize === 'number' && pageEvent.pageSize > 0
+            && pageEvent.pageSize !== this.pageSize) {
+            this.pageSize = pageEvent.pageSize;
+        }
+        if (typeof pageEvent.pageIndex === 'number') {
+            this.page = pageEvent.pageIndex;
+        }
+        const last = this.total > 0 ? Math.floor((this.total - 1) / this.pageSize) : 0;
+        this.page = Math.max(0, Math.min(this.page, last));
+        if (this.loading) {
+            return;
+        }
         this.reload();
     }
 

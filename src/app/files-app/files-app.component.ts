@@ -17,7 +17,8 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
-import { Component, OnInit, ViewChild } from '@angular/core';
+import { Component, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { MatSidenav } from '@angular/material/sidenav';
 
 import { MobileQueryService, ScreenSize } from '../mobile-query.service';
@@ -30,19 +31,27 @@ import { FolderTreeComponent } from './folder-tree.component';
     templateUrl: 'files-app.component.html',
     styleUrls: ['files-app.component.scss'],
 })
-export class FilesAppComponent implements OnInit {
+export class FilesAppComponent implements OnInit, OnDestroy {
     @ViewChild('sidemenu') sideMenu: MatSidenav;
     @ViewChild(FilesDeskComponent) desk: FilesDeskComponent;
     @ViewChild(FolderTreeComponent) tree: FolderTreeComponent;
 
     path = '/';
     mobile = false;
+    private screenSizeSub: Subscription;
 
     constructor(private mobileQuery: MobileQueryService) { }
 
     ngOnInit(): void {
         this.mobile = this.mobileQuery.screenSize === ScreenSize.Phone;
-        this.mobileQuery.screenSizeChanged.subscribe((size: ScreenSize) => this.mobile = size === ScreenSize.Phone);
+        // Audit finding 5: this subscription was untracked and leaked past
+        // component destruction. It is now cancelled in ngOnDestroy().
+        this.screenSizeSub = this.mobileQuery.screenSizeChanged.subscribe(
+            (size: ScreenSize) => this.mobile = size === ScreenSize.Phone);
+    }
+
+    ngOnDestroy(): void {
+        this.screenSizeSub?.unsubscribe();
     }
 
     navigate(path: string): void {
@@ -54,7 +63,9 @@ export class FilesAppComponent implements OnInit {
 
     reloadTree(): void {
         if (this.tree) {
-            this.tree.ngOnInit();
+            // Lifecycle hooks are never called manually: ngOnInit() re-ran
+            // the change subscription stack; reload() is the explicit API.
+            this.tree.reload();
         }
     }
 }

@@ -30,12 +30,12 @@ import { FileEntry, FileListOptions } from './files.model';
 
 class MockAttachStorage {
     pages: { [key: string]: { entries: FileEntry[], total: number } } = {};
-    listCalls: { path: string, offset: number }[] = [];
+    listCalls: { path: string, offset: number, limit?: number }[] = [];
     listSubjects: Subject<any>[] = [];
     manual = false;
 
     list(path: string, options: FileListOptions): Observable<any> {
-        this.listCalls.push({ path, offset: options.offset });
+        this.listCalls.push({ path, offset: options.offset, limit: options.limit });
         if (this.manual) {
             const subject = new Subject<any>();
             this.listSubjects.push(subject);
@@ -132,11 +132,28 @@ describe('FilesAttachDialogComponent', () => {
         component.path = '/big';
         component.reload();
         component.toggleSelected(file('/big', 'p1.txt'), true);
-        component.onPage(1); // offset 25
+        component.onPage({ length: 2, pageIndex: 1, pageSize: 25, previousPageIndex: 0 });
         component.toggleSelected(file('/big', 'p2.txt'), true);
-        component.onPage(0);
+        component.onPage({ length: 2, pageIndex: 0, pageSize: 25, previousPageIndex: 1 });
         expect(component.selection.size).toBe(2);
         expect(component.selectedEntries().map((e) => e.name).sort()).toEqual(['p1.txt', 'p2.txt']);
+    });
+
+    // Audit finding 2 (attach picker variant): the paginator's page-size
+    // selector used to be ignored -- switching to 50/100 kept asking the
+    // backend for 25-row pages. The dialog must honour PageEvent.pageSize.
+    it('honours the paginator page size in the next listing request', () => {
+        mock.pages['/big@0'] = { entries: [file('/big', 'p1.txt')], total: 60 };
+        mock.pages['/big@50'] = { entries: [file('/big', 'p51.txt')], total: 60 };
+        const fixture = create();
+        const component = fixture.componentInstance;
+        component.path = '/big';
+        component.reload();
+        component.onPage({ length: 60, pageIndex: 1, pageSize: 50, previousPageIndex: 0 });
+        const lastCall = mock.listCalls[mock.listCalls.length - 1];
+        expect(component.pageSize).toBe(50);
+        expect(lastCall.limit).toBe(50);
+        expect(lastCall.offset).toBe(50);
     });
 
     it('un-checking removes the selection', () => {

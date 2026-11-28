@@ -261,22 +261,161 @@ describe('FilesDeskComponent', () => {
         expect(emitted).toEqual(['/docs/Sub']);
     });
 
-    it('pages through large folders via the paginator', fakeAsync(() => {
-        mock.entries = [fileEntry('page2file.txt')];
-        mock.totalOverride = 60;
+    // --- Audit F2 regression matrix -------------------------------------
+    // The desk used to read ONLY pageIndex from the paginator's PageEvent and
+    // ignored pageSize, so switching 25 -> 50 -> 100 kept requesting limit=25.
+    // These tests pin the request (offset, limit) the desk must send for each
+    // user-visible paging action, using manual list streams so every request
+    // is flushed in lockstep (no race between widget and assertions).
+    function manualDesk(total: number): void {
+        mock.entries = [fileEntry('row.txt')];
+        mock.totalOverride = total;
+        mock.listManual = false;
         fixture.detectChanges();
         tick();
         fixture.detectChanges();
+    }
+
+    function flushDesk(): void {
+        const sub = mock.listSubjects[mock.listSubjects.length - 1];
+        sub.next({
+            path: '/docs', entries: mock.entries, total: mock.totalOverride,
+            offset: 0, limit: 25,
+        });
+        tick(20);
+        fixture.detectChanges();
+    }
+
+    it('pages through large folders via the paginator', fakeAsync(() => {
+        manualDesk(60);
         const paginator = byId('filesPaginator');
         expect(paginator).not.toBeNull();
         expect(paginator.textContent).toContain('25 of 60');
-        const nextButton = paginator.querySelector('button[aria-label="Next page"]') as HTMLElement;
-        nextButton.click();
-        tick(50);
-        fixture.detectChanges();
+
+        // Arrow paging: page 2 must request offset 25 at the same limit.
+        mock.listManual = true;
+        (paginator.querySelector('button[aria-label="Next page"]') as HTMLElement).click();
+        tick(20);
         const last = mock.listCalls[mock.listCalls.length - 1];
         expect(last.options.offset).toBe(25);
+        expect(last.options.limit).toBe(25);
         expect(component.page).toBe(1);
+        flushDesk();
+
+        // And back: page 1 again at offset 0.
+        (paginator.querySelector('button[aria-label="Previous page"]') as HTMLElement).click();
+        tick(20);
+        const back = mock.listCalls[mock.listCalls.length - 1];
+        expect(back.options.offset).toBe(0);
+        expect(component.page).toBe(0);
+        flushDesk();
+    }));
+
+    it('applies the selected page size to the next request', fakeAsync(() => {
+        manualDesk(225);
+        const paginator = byId('filesPaginator');
+        // Stand on page 2 (offset 25) at 25 rows first.
+        mock.listManual = true;
+        (paginator.querySelector('button[aria-label="Next page"]') as HTMLElement).click();
+        tick(20);
+        flushDesk();
+        expect(component.page).toBe(1);
+
+        // Switch 25 -> 100 through the paginator page stream, exactly what the
+        // legacy widget's page-size select emits via _changePageSize (the old
+        // component THREW AWAY the pageSize field of this event).
+        mock.listManual = true;
+        component.paginatorWidget.page.emit({
+            length: 225, pageIndex: 0, pageSize: 100, previousPageIndex: 1,
+        });
+        tick(20);
+        const last = mock.listCalls[mock.listCalls.length - 1];
+        expect(component.pageSize).toBe(100);
+        // The event carried pageIndex 0: the request must use offset 0/limit 100.
+        expect(last.options.offset).toBe(0);
+        expect(last.options.limit).toBe(100);
+        expect(component.page).toBe(0);
+        flushDesk();
+
+        // Now page forward at the new size: offset advances by pageSize.
+        (paginator.querySelector('button[aria-label="Next page"]') as HTMLElement).click();
+        tick(20);
+        const last2 = mock.listCalls[mock.listCalls.length - 1];
+        expect(last2.options.limit).toBe(100);
+        expect(last2.options.offset).toBe(100);
+        expect(component.page).toBe(1);
+        flushDesk();
+
+        // 225 rows at 100/page -> last page index is 2 (offset 200); the Last
+        // page click must land there and never request beyond (total - 1).
+        (paginator.querySelector('button[aria-label="Last page"]') as HTMLElement).click();
+        tick(20);
+        const last3 = mock.listCalls[mock.listCalls.length - 1];
+        expect(last3.options.offset).toBe(200);
+        expect(component.page).toBe(2);
+        flushDesk();
+    }));
+
+    it('clamps the page when the last entry of the final page is deleted', fakeAsync(() => {
+        manualDesk(101);
+        const paginator = byId('filesPaginator');
+        // Jump to the last page: 101 rows at 25/page -> page 4, offset 100.
+        mock.listManual = true;
+        (paginator.querySelector('button[aria-label="Last page"]') as HTMLElement).click();
+        tick(20);
+        expect(component.page).toBe(4);
+        flushDesk();
+
+        // Deleting the only row on that page leaves 100 rows: page 4 no longer
+        // exists, so the desk must clamp back to page 3 (offset 75).
+        component.confirmDelete([fileEntry('lastrow.txt')]);
+        tick();
+        cdAll();
+        const yes = (document.querySelector('mat-dialog-container button mat-icon[svgIcon="check"]')
+            .closest('button')) as HTMLButtonElement;
+        yes.click();
+        tick();
+        cdAll();
+        // The delete reload went out with the OLD page (the collection has not
+        // been re-read yet — exactly what a real backend does). The RESPONSE,
+        // carrying the shrunk total (100 rows), must clamp the page before the
+        // desk commits it: page 4 -> 3.
+        mock.totalOverride = 100;
+        const reloadCall = mock.listCalls[mock.listCalls.length - 1];
+        flushDesk();
+        expect(component.page).toBe(3);
+        // A subsequent paging action therefore starts from the clamped page.
+        (paginator.querySelector('button[aria-label="Previous page"]') as HTMLElement).click();
+        tick(20);
+        const back = mock.listCalls[mock.listCalls.length - 1];
+        expect(back.options.offset).toBe(50);
+        expect(component.page).toBe(2);
+        expect(reloadCall.options.offset).toBeLessThanOrEqual(100);
+    }));
+
+    it('keeps stale rows inert while a navigation request is pending', fakeAsync(() => {
+        manualDesk(60);
+        // Page to page 2 with the listing held open: the rows on screen are
+        // still from page 1 while the request is in flight.
+        mock.listManual = true;
+        const paginator = byId('filesPaginator');
+        (paginator.querySelector('button[aria-label="Next page"]') as HTMLElement).click();
+        tick(20);
+        expect(component.pendingNavigation).toBeTrue();
+
+        const table = byId('filesTable');
+        expect(table).not.toBeNull();
+        const row = (fixture.nativeElement as HTMLElement).querySelector('.fileRow') as HTMLElement;
+        expect(row).not.toBeNull();
+        // A click on the (previous-request) row while the next listing is in
+        // flight must not navigate into stale state.
+        row.click();
+        tick(50);
+        expect(component.path).toBe('/docs');
+
+        // Finish the pending request: rows become live again.
+        flushDesk();
+        expect(component.pendingNavigation).toBeFalse();
     }));
 
     it('creates a folder through the input dialog', fakeAsync(() => {

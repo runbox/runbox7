@@ -79,19 +79,58 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
             }));
         }
     }
+    // Exposed read-only so tests (and callers) can reach the widget instance.
+    get paginatorWidget(): MatPaginator { return this._paginator; }
+    private _paginator: MatPaginator = null;
     @ViewChild(MatPaginator, { static: false }) set paginator(paginator: MatPaginator) {
+        this._paginator = paginator;
         if (this.paginatorSubscription) {
             this.paginatorSubscription.unsubscribe();
         }
         if (paginator) {
+            // The legacy paginator exposes its clicks as an EventEmitter<PageEvent>;
+            // subscribing directly avoids binding a DOM handler in the template.
+            // A PageEvent carries BOTH pageIndex and pageSize. Ignoring the
+            // pageSize (the previous behaviour) left the component querying
+            // with the old limit, so switching 25 -> 100 visibly did nothing.
             this.paginatorSubscription = paginator.page.subscribe((pageEvent) => {
-                this.page = pageEvent.pageIndex;
+                if (typeof pageEvent.pageSize === 'number' && pageEvent.pageSize > 0
+                    && pageEvent.pageSize !== this.pageSize) {
+                    this.pageSize = pageEvent.pageSize;
+                }
+                if (typeof pageEvent.pageIndex === 'number') {
+                    this.page = pageEvent.pageIndex;
+                }
+                // With a coarser page size the old page index may point past the
+                // end of the collection (page 9 at 25 rows is page 2 at 100 rows
+                // on 225 rows). Clamp before computing the offset.
+                this.page = FilesDeskComponent.clampPage(this.page, this.total, this.pageSize);
+                // Keep the widget showing the page and size we actually
+                // requested with, even after a clamp.
+                if (paginator.pageIndex !== this.page) {
+                    paginator.pageIndex = this.page;
+                }
+                if (paginator.pageSize !== this.pageSize) {
+                    paginator.pageSize = this.pageSize;
+                }
                 this.reload();
             });
         }
     }
+    /** Largest valid 0-based page index for `total` rows at `pageSize`. */
+    static clampPage(page: number, total: number, pageSize: number): number {
+        if (total <= 0) {
+            return 0;
+        }
+        const last = Math.floor((total - 1) / pageSize);
+        return Math.max(0, Math.min(page, last));
+    }
     private paginatorSubscription: Subscription = null;
 
+    // True while a folder/page listing request is in flight: rows currently on
+    // screen belong to the PREVIOUS request and must not stay interactive, or a
+    // click would act on state the pending response is about to replace.
+    pendingNavigation = false;
     entries: FileEntry[] = [];
     total = 0;
     page = 0;
@@ -176,6 +215,11 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
         // Cancel any earlier in-flight listing before starting a new one so an
         // out-of-order response can never overwrite the current folder.
         this.listSubscription?.unsubscribe();
+        // A delete (or an external change) can empty the tail of the last page
+        // while the user stands on it; re-clamp before building the offset so
+        // the desk never requests an offset beyond what is left.
+        this.page = FilesDeskComponent.clampPage(this.page, this.total, this.pageSize);
+        this.pendingNavigation = true;
         this.listSubscription = this.files.list(this.path, {
             offset: this.page * this.pageSize,
             limit: this.pageSize,
@@ -187,9 +231,24 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
                 if (this.destroyed) {
                     return;
                 }
+                // The response carries the CURRENT total: if the collection
+                // shrank (a delete elsewhere, on the last page) while this
+                // request was in flight, clamp our page to what still exists
+                // before committing it, and refetch if the offset is gone.
+                const clamped = FilesDeskComponent.clampPage(this.page, result.total, this.pageSize);
+                if (clamped !== this.page) {
+                    this.page = clamped;
+                    if (this._paginator && this._paginator.pageIndex !== clamped) {
+                        this._paginator.pageIndex = clamped;
+                    }
+                    this.pendingNavigation = false;
+                    this.reload();
+                    return;
+                }
                 this.entries = result.entries;
                 this.total = result.total;
                 this.loading = false;
+                this.pendingNavigation = false;
             },
             error: (err: FileStorageError) => {
                 if (this.destroyed) {
@@ -198,6 +257,7 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
                 this.entries = [];
                 this.total = 0;
                 this.error = err.userMessage;
+                this.pendingNavigation = false;
                 this.loading = false;
             },
         });
@@ -236,6 +296,12 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
     }
 
     rowClick(entry: FileEntry): void {
+        // While a listing request is in flight the visible rows are from the
+        // PREVIOUS response; navigating/opening them would race the pending
+        // update (audit F2: stale rows must not stay interactive).
+        if (this.pendingNavigation) {
+            return;
+        }
         if (this.isDirectory(entry)) {
             this.navigate(entry.path);
         } else {
@@ -252,6 +318,9 @@ export class FilesDeskComponent implements OnChanges, OnDestroy {
     }
 
     toggleSelected(entry: FileEntry, checked: boolean): void {
+        if (this.pendingNavigation) {
+            return;
+        }
         if (checked) {
             this.selection.add(entry.path);
         } else {

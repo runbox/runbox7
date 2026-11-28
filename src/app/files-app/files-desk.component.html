@@ -72,7 +72,7 @@
     <span *ngIf="!search">This folder is empty. Drop files here, or use Upload.</span>
   </div>
 
-  <table mat-table *ngIf="entries.length" id="filesTable" [dataSource]="entries"
+  <table mat-table *ngIf="entries.length" id="filesTable" [dataSource]="entries" [class.rowsPending]="pendingNavigation"
          [trackBy]="trackByPath" matSort matSortActive="name" matSortDirection="asc"
          [attr.aria-label]="'Files in ' + path">
     <ng-container matColumnDef="select">
