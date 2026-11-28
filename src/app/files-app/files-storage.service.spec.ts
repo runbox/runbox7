@@ -140,6 +140,41 @@ describe('FileStorageService', () => {
             { status: 409, statusText: 'Conflict' });
     });
 
+
+    it('listAll pages through the list endpoint until every entry is collected', (done) => {
+        const mk = (n: number, off: number) => Array.from({ length: n }, (_, i) => ({
+            name: 'd' + (off + i), path: '/big/d' + (off + i), type: 'directory', size: 0, mtime: 1,
+        }));
+        const all: any[] = [];
+        service.listAll('/big').subscribe((entries) => { all.push(...entries); });
+
+        // First page: 200 entries but total says there are more, so it must request the next page.
+        const req1 = httpMock.expectOne((r) => r.url === '/rest/v1/files/list' && r.params.get('offset') === '0');
+        expect(req1.request.params.get('limit')).toBe('200');
+        req1.flush({ status: 'success', result: {
+            path: '/big', offset: 0, limit: 200, total: 250, entries: mk(200, 0) } });
+
+        const req2 = httpMock.expectOne((r) => r.url === '/rest/v1/files/list' && r.params.get('offset') === '200');
+        req2.flush({ status: 'success', result: {
+            path: '/big', offset: 200, limit: 200, total: 250, entries: mk(50, 200) } });
+
+        setTimeout(() => {
+            expect(all.length).toBe(250);
+            done();
+        }, 0);
+    });
+
+    it('previewBlob requests only a bounded byte range', () => {
+        let responded = false;
+        service.previewBlob('/docs/big.pdf', 5242880).subscribe(() => responded = true);
+        const req = httpMock.expectOne((r) => r.url === '/rest/v1/files/view'
+            && r.params.get('path') === '/docs/big.pdf');
+        expect(req.request.headers.get('Range')).toBe('bytes=0-5242879');
+        expect(req.request.responseType).toBe('blob');
+        req.flush(new Blob(['x'], { type: 'application/pdf' }));
+        expect(responded).toBe(true);
+    });
+
     it('downloadUrl url-encodes the path', () => {
         expect(service.downloadUrl('/My Documents/report one.pdf'))
             .toBe('/rest/v1/files/download?path=%2FMy%20Documents%2Freport%20one.pdf');

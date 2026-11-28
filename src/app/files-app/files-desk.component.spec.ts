@@ -46,12 +46,14 @@ import { FileEntry, FileListOptions, FileStorageError } from './files.model';
 
 class MockFileStorageService {
     listCalls: { path: string, options: FileListOptions }[] = [];
+    listSubjects: Subject<any>[] = [];
+    listManual = false;
     entries: FileEntry[] = [];
     totalOverride: number = null;
     listError: string = null;
     quotaResult = { used: 1024, quota: 10485760 };
     uploadCalls: { path: string, file: File }[] = [];
-    uploadStream = new Subject<HttpEvent<unknown>>();
+    uploadSubjects: Subject<HttpEvent<unknown>>[] = [];
     removed: string[][] = [];
     renamed: { path: string, newName: string }[] = [];
     madeFolders: string[] = [];
@@ -60,6 +62,11 @@ class MockFileStorageService {
 
     list(path: string, options: FileListOptions): Observable<any> {
         this.listCalls.push({ path, options });
+        if (this.listManual) {
+            const subject = new Subject<any>();
+            this.listSubjects.push(subject);
+            return subject;
+        }
         if (this.listError) {
             return throwError(() => new FileStorageError(this.listError));
         }
@@ -71,9 +78,23 @@ class MockFileStorageService {
         return of(this.quotaResult);
     }
 
+    // Each upload gets its own stream, exactly like the real HttpClient request:
+    // finishing one upload frees a slot and must let the next queued task start.
     upload(path: string, file: File): Observable<HttpEvent<unknown>> {
         this.uploadCalls.push({ path, file });
-        return this.uploadStream;
+        const subject = new Subject<HttpEvent<unknown>>();
+        this.uploadSubjects.push(subject);
+        return subject;
+    }
+
+    progressUpload(i: number, loaded: number, total: number): void {
+        this.uploadSubjects[i].next({ type: HttpEventType.UploadProgress, loaded, total });
+    }
+    completeUpload(i: number): void {
+        this.uploadSubjects[i].complete();
+    }
+    errorUpload(i: number, message: string): void {
+        this.uploadSubjects[i].error(new FileStorageError(message));
     }
 
     remove(paths: string[]): Observable<unknown> {
@@ -111,9 +132,9 @@ describe('FilesDeskComponent', () => {
     let fixture: ComponentFixture<FilesDeskComponent>;
     let mock: MockFileStorageService;
 
-    const fileEntry = (name: string, size = 10): FileEntry => ({
+    const fileEntry = (name: string, size = 10, dir = '/docs'): FileEntry => ({
         name,
-        path: '/docs/' + name,
+        path: dir + '/' + name,
         type: 'file',
         size,
         mtime: 1600000000,
@@ -245,8 +266,6 @@ describe('FilesDeskComponent', () => {
         fixture.detectChanges();
         const paginator = byId('filesPaginator');
         expect(paginator).not.toBeNull();
-        // MatPaginator renders its range with a locale dash (en: en dash U+2013);
-        // assert the dash-independent part of the range label
         expect(paginator.textContent).toContain('25 of 60');
         const nextButton = paginator.querySelector('button[aria-label="Next page"]') as HTMLElement;
         nextButton.click();
@@ -279,9 +298,6 @@ describe('FilesDeskComponent', () => {
         fixture.detectChanges();
         tick();
         fixture.detectChanges();
-        // Drive it the way a user does: row menu -> Rename. (Opening dialogs from
-        // zone-less test-body calls bypasses the overlay's animation plumbing in
-        // fakeAsync, so always go through the real click path in unit tests.)
         fixture.debugElement.queryAll(By.css('.rowMenuButton'))[0].nativeElement.click();
         tick();
         cdAll();
@@ -308,7 +324,6 @@ describe('FilesDeskComponent', () => {
         component.confirmDelete([fileEntry('gone.txt')]);
         tick();
         cdAll();
-        // Cancel first: nothing should be removed
         const cancel = (document.querySelector('mat-dialog-container button mat-icon[svgIcon="cancel"]')
             .closest('button')) as HTMLButtonElement;
         cancel.click();
@@ -331,12 +346,11 @@ describe('FilesDeskComponent', () => {
         component.uploadFiles([file]);
         expect(mock.uploadCalls).toEqual([{ path: '/docs', file }]);
         expect(component.uploads[0].state).toBe('uploading');
-        mock.uploadStream.next({ type: HttpEventType.UploadProgress, loaded: 5, total: 10 });
+        mock.progressUpload(0, 5, 10);
         expect(component.uploads[0].progress).toBe(50);
-        mock.uploadStream.complete();
+        mock.completeUpload(0);
         tick(600);
         expect(component.uploads[0].state).toBe('done');
-        // The finished upload triggers a debounced folder reload
         expect(mock.listCalls.length).toBeGreaterThan(1);
     }));
 
@@ -348,7 +362,7 @@ describe('FilesDeskComponent', () => {
         component.cancelUpload(task);
         expect(task.state).toBe('cancelled');
         // The upload subject was unsubscribed: further events must not reach the task
-        mock.uploadStream.next({ type: HttpEventType.UploadProgress, loaded: 9, total: 10 });
+        mock.progressUpload(0, 9, 10);
         expect(task.progress).toBe(0);
         tick(2100);
         expect(component.uploads).not.toContain(task);
@@ -358,11 +372,149 @@ describe('FilesDeskComponent', () => {
         fixture.detectChanges();
         const files = [1, 2, 3, 4, 5, 6].map((i) => new File(['x'], 'f' + i + '.txt'));
         component.uploadFiles(files);
-        const started = mock.uploadCalls.length;
-        expect(started).toBe(4);
+        expect(mock.uploadCalls.length).toBe(4);
         expect(component.uploads.filter((t) => t.state === 'uploading').length).toBe(4);
         expect(component.uploads.filter((t) => t.state === 'queued').length).toBe(2);
     }));
+
+    // --- Regression: upload queue must drain to terminal states (audit finding 2) ---
+
+    it('drives a 5-file batch so every upload eventually starts and finishes', fakeAsync(() => {
+        fixture.detectChanges();
+        component.uploadFiles([1, 2, 3, 4, 5].map((i) => new File(['x'], 'f' + i + '.txt')));
+        expect(mock.uploadCalls.length).toBe(4);
+        expect(component.uploads.filter((t) => t.state === 'queued').length).toBe(1);
+        // Completing one frees a slot and must immediately start the 5th.
+        mock.completeUpload(0);
+        expect(mock.uploadCalls.length).toBe(5);
+        for (let i = 1; i < 5; i++) {
+            mock.completeUpload(i);
+        }
+        tick(600);
+        expect(component.uploads.every((t) => t.state === 'done')).toBe(true);
+        expect(component.uploads.filter((t) => t.state === 'queued').length).toBe(0);
+        expect(component.uploads.filter((t) => t.state === 'uploading').length).toBe(0);
+    }));
+
+    it('drives a 25-file batch with mixed success and failure to terminal states', fakeAsync(() => {
+        fixture.detectChanges();
+        component.uploadFiles(Array.from({ length: 25 }, (_, i) => new File(['x'], 'f' + i + '.txt')));
+        // Settle tasks FIFO; every settle frees a slot so the next queued task
+        // starts. Mix failures (every 4th) with successes.
+        for (let k = 0; k < 25; k++) {
+            if (k % 4 === 0) {
+                mock.errorUpload(k, 'quota exceeded');
+            } else {
+                mock.completeUpload(k);
+            }
+        }
+        tick(600);
+        const settled = component.uploads.filter((t) => t.state === 'done' || t.state === 'error');
+        expect(settled.length).toBe(25);
+        expect(component.uploads.filter((t) => t.state === 'error').length).toBe(7);
+        expect(component.uploads.filter((t) => t.state === 'done').length).toBe(18);
+        expect(component.uploads.filter((t) => t.state === 'queued' || t.state === 'uploading').length).toBe(0);
+    }));
+
+    it('starting a new batch after the previous drained also completes', fakeAsync(() => {
+        fixture.detectChanges();
+        component.uploadFiles([1, 2, 3].map((i) => new File(['x'], 'a' + i + '.txt')));
+        for (let i = 0; i < 3; i++) {
+            mock.completeUpload(i);
+        }
+        tick(600);
+        component.uploadFiles([1, 2, 3].map((i) => new File(['x'], 'b' + i + '.txt')));
+        for (let i = 3; i < 6; i++) {
+            mock.completeUpload(i);
+        }
+        tick(600);
+        expect(component.uploads.filter((t) => t.state === 'done').length).toBe(6);
+    }));
+
+    // --- Regression: uploads keep their creation folder (audit finding 3) ---
+
+    it('a queued upload keeps the folder it was queued for after navigation', fakeAsync(() => {
+        fixture.detectChanges();
+        component.uploadFiles([1, 2, 3, 4, 5].map((i) => new File(['x'], 'f' + i + '.txt')));
+        expect(mock.uploadCalls.every((c) => c.path === '/docs')).toBe(true);
+        // Navigate away; the still-queued 5th must still land in /docs.
+        fixture.componentRef.setInput('path', '/photos');
+        fixture.detectChanges();
+        tick();
+        mock.completeUpload(0); // frees a slot -> 5th upload starts now
+        expect(mock.uploadCalls.length).toBe(5);
+        expect(mock.uploadCalls[4].path).toBe('/docs');
+        tick(600); // flush the debounced reload timer left by the completed upload
+    }));
+
+    it('destruction stops outstanding uploads without restarting them', fakeAsync(() => {
+        fixture.detectChanges();
+        component.uploadFiles([1, 2, 3, 4, 5].map((i) => new File(['x'], 'f' + i + '.txt')));
+        expect(mock.uploadCalls.length).toBe(4);
+        const listCallsBefore = mock.listCalls.length;
+        fixture.destroy();
+        // Completing a (now detached) stream must not start the 5th upload or reload.
+        mock.completeUpload(0);
+        tick(1000);
+        expect(mock.uploadCalls.length).toBe(4);
+        expect(mock.listCalls.length).toBe(listCallsBefore);
+    }));
+
+    // --- Regression: stale listing responses must not clobber newer ones (finding 5) ---
+
+    it('discards an out-of-order listing response for a previous folder', fakeAsync(() => {
+        mock.listManual = true;
+        fixture.componentRef.setInput('path', '/a');
+        fixture.detectChanges();
+        // Start loading /a (subject0), then navigate to /b (subject1). The /a
+        // subscription is cancelled, so a late /a response must be ignored.
+        fixture.componentRef.setInput('path', '/b');
+        fixture.detectChanges();
+        tick();
+        expect(mock.listSubjects.length).toBeGreaterThanOrEqual(2);
+        const stale = mock.listSubjects[mock.listSubjects.length - 2];
+        const current = mock.listSubjects[mock.listSubjects.length - 1];
+        current.next({ path: '/b', entries: [fileEntry('b.txt', 10, '/b')], total: 1, offset: 0, limit: 25 });
+        expect(stale.observed).toBe(false);
+        // A late stale response arriving afterwards must not overwrite /b.
+        stale.next({ path: '/a', entries: [fileEntry('a.txt', 10, '/a')], total: 1, offset: 0, limit: 25 });
+        expect(component.entries.map((e) => e.path)).toEqual(['/b/b.txt']);
+    }));
+
+    // --- Regression: batch delete acts on the whole selection, all pages (finding 7) ---
+
+    it('deleteSelected removes every selected path across pages', fakeAsync(() => {
+        mock.entries = [fileEntry('page1.txt')];
+        fixture.detectChanges();
+        // Force the delete confirmation to accept so we can assert the batch
+        // effect deterministically (no reliance on Material overlay DOM).
+        const dialog = TestBed.inject(MatDialog);
+        const fakeRef = { componentInstance: {}, afterClosed: () => of(true) };
+        spyOn(dialog, 'open').and.returnValue(fakeRef as never);
+        const removeSpy = spyOn(mock, 'remove').and.callThrough();
+        // A selection persisted from an earlier page plus the current one.
+        component.selection.add('/docs/page1.txt');
+        component.selection.add('/docs/sub/otherpage.txt');
+        expect(component.selectedPaths().length).toBe(2);
+        component.deleteSelected();
+        tick(1000);
+        expect(removeSpy).toHaveBeenCalled();
+        expect(mock.removed).toEqual([['/docs/page1.txt', '/docs/sub/otherpage.txt']]);
+        expect(component.selection.size).toBe(0);
+    }));
+
+    it('delete/copy use the same selection set as move', () => {
+        component.selection.add('/docs/x.txt');
+        component.selection.add('/other/y.txt');
+        const paths = component.selectedPaths();
+        component.moveSelectionTo('/dst');
+        expect(mock.moved[0].paths).toEqual(paths);
+        // moveSelectionTo clears the selection once it completes, so re-arm it.
+        component.selection.add('/docs/x.txt');
+        component.selection.add('/other/y.txt');
+        component.copySelectionTo('/dst');
+        expect(mock.copied[0].paths).toEqual(paths);
+    });
 
     it('move and copy route through the destination dialog', fakeAsync(() => {
         mock.entries = [fileEntry('moved.txt'), dirEntry('target')];
@@ -372,12 +524,11 @@ describe('FilesDeskComponent', () => {
         fixture.debugElement.queryAll(By.css('.rowMenuButton'))[0].nativeElement.click();
         tick();
         cdAll();
-        const moveItem = document.querySelector('button[data-action=\"move\"]') as HTMLButtonElement;
+        const moveItem = document.querySelector('button[data-action="move"]') as HTMLButtonElement;
         expect(moveItem).not.toBeNull();
         moveItem.click();
         tick();
         cdAll();
-        // In the move dialog, pick the root folder, then confirm
         const rootButton = document.querySelector('#moveDestinationRoot') as HTMLButtonElement;
         expect(rootButton).not.toBeNull();
         rootButton.click();
@@ -388,14 +539,13 @@ describe('FilesDeskComponent', () => {
         tick(600);
         expect(mock.moved).toEqual([{ paths: ['/docs/moved.txt'], destination: '/' }]);
 
-        // And the copy path, same UI flow
         fixture.detectChanges();
         tick();
         fixture.detectChanges();
         fixture.debugElement.queryAll(By.css('.rowMenuButton'))[0].nativeElement.click();
         tick();
         cdAll();
-        const copyItem = document.querySelector('button[data-action=\"copy\"]') as HTMLButtonElement;
+        const copyItem = document.querySelector('button[data-action="copy"]') as HTMLButtonElement;
         copyItem.click();
         tick();
         cdAll();

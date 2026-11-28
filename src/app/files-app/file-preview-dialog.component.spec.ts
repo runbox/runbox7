@@ -30,24 +30,30 @@ import { FilePreviewDialogComponent } from './file-preview-dialog.component';
 import { FileStorageService } from './files-storage.service';
 import { FileEntry } from './files.model';
 
-const entry = (name: string, type: 'file' | 'directory' = 'file'): FileEntry => ({
-    name,
-    path: '/docs/' + name,
-    type,
-    size: 100,
-    mtime: 1600000000,
-});
-
 describe('FilePreviewDialogComponent', () => {
-    let blobCalls: string[];
+    let blobCalls: { path: string, cap: number }[];
     let blobResult: Observable<Blob>;
+
+    const entry = (name: string, size = 100): FileEntry => ({
+        name,
+        path: '/docs/' + name,
+        type: 'file',
+        size,
+        mtime: 1600000000,
+    });
 
     beforeEach(() => {
         blobCalls = [];
         blobResult = of(new Blob(['unused'], { type: 'application/octet-stream' }));
         const mock = {
+            // The dialog must request a bounded range, never the whole file.
+            previewBlob(path: string, maxBytes: number): Observable<Blob> {
+                blobCalls.push({ path, cap: maxBytes });
+                return blobResult;
+            },
             blob(path: string): Observable<Blob> {
-                blobCalls.push(path);
+                // Full-file fetch must NOT be used by the preview dialog.
+                blobCalls.push({ path, cap: -1 });
                 return blobResult;
             },
             downloadUrl(path: string): string {
@@ -83,7 +89,6 @@ describe('FilePreviewDialogComponent', () => {
         blobResult = of(new Blob([malicious], { type: 'text/plain' }));
         const fixture = create(entry('notes.txt'));
         await fixture.whenStable();
-        // Blob.text() resolves on a native promise Angular's zone does not track
         await new Promise((resolve) => setTimeout(resolve, 50));
         fixture.detectChanges();
         const el = fixture.nativeElement as HTMLElement;
@@ -92,12 +97,13 @@ describe('FilePreviewDialogComponent', () => {
         expect(pre.textContent).toBe(malicious);
         expect(el.querySelector('script')).toBeNull();
         expect(el.querySelector('img')).toBeNull();
-        expect(blobCalls).toEqual(['/docs/notes.txt']);
+        expect(blobCalls[0].path).toBe('/docs/notes.txt');
+        expect(blobCalls[0].cap).toBeGreaterThan(0);
     });
 
     it('truncates very long text previews', async () => {
         blobResult = of(new Blob(['a'.repeat(200001)], { type: 'text/plain' }));
-        const fixture = create(entry('huge.log'));
+        const fixture = create(entry('huge.log', 200001));
         await fixture.whenStable();
         await new Promise((resolve) => setTimeout(resolve, 50));
         fixture.detectChanges();
@@ -141,4 +147,48 @@ describe('FilePreviewDialogComponent', () => {
         const link = (fixture.nativeElement as HTMLElement).querySelector('#previewDownloadButton');
         expect(link.getAttribute('href')).toBe('/rest/v1/files/download?path=%2Fdocs%2Farchive.zip');
     });
+
+    // --- Regression: bounded previews + cleanup (audit finding 8) ---
+
+    it('does not download oversized text files at all; offers download instead', () => {
+        // 400 KB text exceeds the 300 KB inline cap: must not fetch anything.
+        const fixture = create(entry('giant.log', 400000));
+        const el = fixture.nativeElement as HTMLElement;
+        expect(blobCalls.length).toBe(0);
+        expect(fixture.componentInstance.tooLarge).toBe(true);
+        expect(el.querySelector('.previewUnsupported')).not.toBeNull();
+        expect(el.querySelector('#previewDownloadButton')).not.toBeNull();
+    });
+
+    it('does not download an oversized image beyond the inline byte cap', () => {
+        // 9 MB image exceeds the 5 MB inline cap: must not fetch the whole file.
+        create(entry('huge.png', 9 * 1024 * 1024));
+        // No full-file blob() and no previewBlob() for it: tooLarge fallback.
+        expect(blobCalls.length).toBe(0);
+    });
+
+    it('bounds the fetch with an explicit byte cap for allowed sizes', fakeAsync(() => {
+        blobResult = of(new Blob(['x'], { type: 'image/png' }));
+        create(entry('ok.png', 1024));
+        tick();
+        // One bounded call, cap within the 5 MB inline limit, never the raw blob().
+        expect(blobCalls.length).toBe(1);
+        expect(blobCalls[0].cap).toBeGreaterThan(0);
+        expect(blobCalls[0].cap).toBeLessThanOrEqual(5 * 1024 * 1024);
+    }));
+
+    it('revokes the object URL and cancels the request when destroyed', fakeAsync(() => {
+        const revoked: string[] = [];
+        const revokeSpy = spyOn(URL, 'revokeObjectURL').and.callFake((u: string) => revoked.push(u));
+        blobResult = of(new Blob(['binary'], { type: 'image/png' }));
+        const fixture = create(entry('photo.png'));
+        tick();
+        fixture.detectChanges();
+        const src = (fixture.nativeElement as HTMLElement).querySelector('img.previewImage')
+            .getAttribute('src');
+        expect(src).toMatch(/^blob:/);
+        fixture.destroy();
+        expect(revokeSpy).toHaveBeenCalled();
+        expect(revoked).toEqual([src]);
+    }));
 });
