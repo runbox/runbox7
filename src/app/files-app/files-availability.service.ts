@@ -4,12 +4,12 @@
 // This file is part of Runbox 7.
 //
 // Runbox 7 is free software: You can redistribute it and/or modify it
-// under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// under the terms of the GNU General Public License as published by the
+// Free Software Foundation as published by the Free Software Foundation,
+// either version 3 of the License, or (at your option) any later version.
 //
-// Runbox 7 is distributed in the hope that it will be useful, but
-// WITHOUT ANY WARRANTY; without even the implied warranty of
+// Runbox 7 is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
 // General Public License for more details.
 //
@@ -19,44 +19,141 @@
 
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { BehaviorSubject, Observable } from 'rxjs';
+import { Observable, ReplaySubject, of } from 'rxjs';
+import { catchError, timeout } from 'rxjs/operators';
 
 // Capability gate for the native Files feature. The /rest/v1/files/* REST
 // endpoints are a proposal that Runbox's production backend does not serve
-// yet (only the e2e mock does). Until a probe proves the backend is present,
-// the app must keep using the legacy Runbox 6 Files interface and must not
-// offer native-only affordances (composer "attach from Files", mailviewer
-// "save to Files") that would hit endpoints which do not exist.
+// yet (only the e2e mock does). Until a probe proves the backend answers the
+// documented contract, the app must keep using the legacy Runbox 6 Files
+// interface and must not offer native-only affordances (composer "attach
+// from Files", mailviewer "save to Files") that would hit endpoints which do
+// not exist.
 //
-// The probe result is cached for the whole app session, and every consumer
-// reads the same BehaviorSubject, so exactly one request is ever made.
+// Audit finding 3: an HTTP 200 is NOT proof of capability. Production
+// rbwebmail answers unknown /rest paths with HTTP 200 + an error envelope
+// ({status: "error", msg: "Not supported"}), so the probe must validate the
+// documented quota schema before saying "available" -- and must fail closed
+// (with a reason) on anything else.
+export type CapabilityState = 'unknown' | 'available' | 'unavailable';
+
 @Injectable({ providedIn: 'root' })
 export class FilesAvailabilityService {
-    // Default false => legacy interface, the safe choice until proven otherwise.
-    private _available$ = new BehaviorSubject<boolean>(false);
-    private checked = false;
+    // Default `unknown` => treated as not-available by every consumer until
+    // a probe CONFIRMS capability under the strict schema, the safe choice.
+    private _state: CapabilityState = 'unknown';
+    // In-flight (or cached-for-this-state) probe shared by all consumers so
+    // exactly one request is ever made per capability decision.
+    private pending: ReplaySubject<boolean> = null;
 
-    constructor(private http: HttpClient) { }
+    constructor(
+        private http: HttpClient,
+    ) { }
 
     get available$(): Observable<boolean> {
-        return this._available$.asObservable();
+        // Cold-ish semantics for consumers: emits the decision as soon as it
+        // is known (immediately if cached, after the probe otherwise).
+        return this.check();
     }
 
     get available(): boolean {
-        return this._available$.value;
+        return this._state === 'available';
     }
 
-    // Performs the one-off probe. Called once from the app shell (the header
-    // toolbar). Components that only need the current state subscribe to
-    // available$ and never trigger a request themselves.
-    check(): void {
-        if (this.checked) {
+    get state(): CapabilityState {
+        return this._state;
+    }
+
+    /**
+     * Drop the cached verdict (logout, login transition, settings change).
+     * The next consumer re-probes; until then nothing native activates. This
+     * is what keeps auth transitions honest: a capability learned in one
+     * session must not survive into another.
+     */
+    expire(): void {
+        this.pending = null;
+        this._state = 'unknown';
+    }
+
+    /**
+     * Probe once per capability decision; concurrent callers share a single
+     * request, and 'available'/'unavailable' are cached until `expire()`.
+     * The probe is GET /rest/v1/files/quota -- the endpoint both the
+     * contract and the mock document; nothing else is trusted.
+     */
+    check(): Observable<boolean> {
+        if (this._state === 'available') {
+            return of(true);
+        }
+        if (this._state === 'unavailable') {
+            return of(false);
+        }
+        if (this.pending) {
+            return this.pending.asObservable();
+        }
+        const shared = new ReplaySubject<boolean>(1);
+        this.pending = shared;
+        try {
+            this.http.get('/rest/v1/files/quota').pipe(
+                // A backend that accepts the connection but never answers
+                // must not leave consumers (or the router guard) hanging.
+                timeout(10000),
+                catchError(() => {
+                    // HTTP-level failures (404/401/5xx from a real server,
+                    // network errors, timeouts) all say: the contract is not
+                    // being served. Auth-error responses may have been
+                    // consumed upstream by the session refresh interceptor --
+                    // that outcome must never be read as "available" either,
+                    // so every error classifies closed.
+                    this._settle(shared, false);
+                    return of(false);
+                }),
+            ).subscribe((response) => {
+                this._settle(shared, this.isQuotaResult(response));
+            });
+        } catch (err) {
+            // Synchronous throws from the interceptor chain (e.g. error
+            // envelopes routed by rmmhttpinterceptor) still mean: no
+            // reliable capability answer.
+            void err;
+            this._settle(shared, false);
+        }
+        return shared.asObservable();
+    }
+
+    /**
+     * Strict schema check for the quota answer. The documented envelope is
+     * { status: 'success', result: { used, quota } }; an HTTP-200 error
+     * envelope, a bare quota object with missing/non-finite/negative/
+     * used>quota fields, or any other shape must NOT count as proof.
+     */
+    isQuotaResult(response: any): boolean {
+        if (!response || typeof response !== 'object') {
+            return false;
+        }
+        if (response.status !== 'success') {
+            return false;
+        }
+        const result = response.result ? response.result : response;
+        const used = Number(result.used);
+        const quota = Number(result.quota);
+        if (!Number.isFinite(used) || !Number.isFinite(quota)) {
+            return false;
+        }
+        if (quota <= 0 || used < 0 || used > quota) {
+            return false;
+        }
+        return true;
+    }
+
+    private _settle(shared: ReplaySubject<boolean>, available: boolean): void {
+        // Only commit a verdict if this subject is still the current probe
+        // (a concurrent expire() must be able to invalidate it).
+        if (this.pending !== shared) {
             return;
         }
-        this.checked = true;
-        this.http.get('/rest/v1/files/quota').subscribe(
-            () => this._available$.next(true),
-            () => this._available$.next(false),
-        );
+        this._state = available ? 'available' : 'unavailable';
+        shared.next(available);
+        shared.complete();
     }
 }

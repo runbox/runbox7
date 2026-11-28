@@ -45,6 +45,8 @@ import { MenuModule } from '../menu/menu.module';
 import { DialogModule } from '../dialog/dialog.module';
 
 import { FilesAppComponent } from './files-app.component';
+import { FilesAvailabilityGuard } from './files-availability.guard';
+import { FilesLegacyLandingComponent } from './files-legacy-landing.component';
 import { FilesDeskComponent } from './files-desk.component';
 import { FolderTreeComponent } from './folder-tree.component';
 import { FilePreviewDialogComponent } from './file-preview-dialog.component';
@@ -53,6 +55,7 @@ import { FilesMoveDialogComponent } from './files-move-dialog.component';
 @NgModule({
     declarations: [
         FilesAppComponent,
+        FilesLegacyLandingComponent,
         FilesDeskComponent,
         FolderTreeComponent,
         FilePreviewDialogComponent,
@@ -82,8 +85,18 @@ import { FilesMoveDialogComponent } from './files-move-dialog.component';
         DialogModule,
         RouterModule.forChild([
             {
+                // Capability gate (audit finding 3): direct navigation to
+                // /files must not activate the native module unless the
+                // backend serves the Files REST contract. The guard covers
+                // ONLY this native child, and redirects once to the sibling
+                // 'legacy' landing below (never guarded) -> no loop.
                 path: '',
                 component: FilesAppComponent,
+                canActivate: [FilesAvailabilityGuard],
+            },
+            {
+                path: 'legacy',
+                component: FilesLegacyLandingComponent,
             },
         ]),
     ],
