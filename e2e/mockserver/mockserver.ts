@@ -1065,6 +1065,14 @@ END:VCALENDAR
         return idx < 0 ? path : path.substring(idx + 1);
     }
 
+    static readonly FILES_QUOTA_BYTES = 10 * 1024 * 1024;
+
+    filesUsedBytes(): number {
+        return Object.keys(this.filesTree)
+            .filter((p) => this.filesTree[p].type === 'file')
+            .reduce((sum, p) => sum + this.filesTree[p].size, 0);
+    }
+
     filesSendError(response: any, status: number, msg: string): void {
         response.writeHead(status, { 'Content-Type': 'application/json' });
         response.end(JSON.stringify({ status: 'error', msg }));
@@ -1150,12 +1158,9 @@ END:VCALENDAR
         }
 
         if (action === 'quota' && method === 'GET') {
-            const used = Object.keys(this.filesTree)
-                .filter((p) => this.filesTree[p].type === 'file')
-                .reduce((sum, p) => sum + this.filesTree[p].size, 0);
             return this.filesSendJSON(response, {
                 status: 'success',
-                result: { used, quota: 10485760 },
+                result: { used: this.filesUsedBytes(), quota: MockServer.FILES_QUOTA_BYTES },
             });
         }
 
@@ -1340,6 +1345,13 @@ END:VCALENDAR
                 if (data.length > 25 * 1024 * 1024) {
                     return this.filesSendError(response, 413, 'File too large');
                 }
+                // Enforce the quota this mock *advertises* from /quota: the
+                // stored total (existing tree + the new file) must fit inside
+                // it. Previously a single 25 MiB upload sailed past the 10 MiB
+                // quota and nothing accumulated, so the quota footer lied.
+                if (this.filesUsedBytes() + data.length > MockServer.FILES_QUOTA_BYTES) {
+                    return this.filesSendError(response, 413, 'Not enough disk space (quota exceeded)');
+                }
                 const target = this.filesJoin(path, filename);
                 if (this.filesTree[target]) {
                     return this.filesSendError(response, 409, 'A file with that name already exists');
@@ -1365,44 +1377,64 @@ END:VCALENDAR
             }
         });
         request.on('end', () => {
-            const parsed = this.parseMultipartFile(
+            // A single upload request may carry SEVERAL `attachment` parts
+            // (the composer batches a multi-file selection into one POST), so
+            // every part must be echoed back, in order. The old single-part
+            // parser silently dropped all but the first.
+            const parts = this.parseMultipartFileParts(
                 Buffer.concat(chunks), String(request.headers['content-type'] || ''), 'attachment');
-            const attachments = parsed && parsed.filename ? [{
-                filename: parsed.filename,
-                size: parsed.data.length,
-                contentType: 'application/octet-stream',
-            }] : [];
+            const attachments = parts
+                .filter((parsed) => !!parsed.filename)
+                .map((parsed) => ({
+                    filename: parsed.filename,
+                    size: parsed.data.length,
+                    contentType: 'application/octet-stream',
+                }));
             this.filesSendJSON(response, { status: 'success', result: { attachments } });
         });
     }
 
     parseMultipartFile(raw: Buffer, contentType: string, fieldName: string = 'file'): { filename: string, data: Buffer } {
-        const boundary = contentType.split('boundary=')[1];
-        if (!boundary) {
-            return null;
+        const parts = this.parseMultipartFileParts(raw, contentType, fieldName);
+        return parts.length > 0 ? parts[0] : null;
+    }
+
+    // Parses EVERY part of a multipart/form-data body whose field name is
+    // fieldName. Boundary handling follows RFC 2046: the boundary line is
+    // CRLF-delimited, a trailing "--" closes the body, and part content never
+    // includes the CRLF that precedes the next boundary.
+    parseMultipartFileParts(raw: Buffer, contentType: string, fieldName = 'file'): { filename: string, data: Buffer }[] {
+        const boundaryMatch = contentType.match(/(?:^|;)\s*boundary=([^;]+)/i);
+        if (!boundaryMatch) {
+            return [];
         }
-        const delim = Buffer.from('--' + boundary.replace(/^"|"$/g, ''));
+        const delim = Buffer.from('--' + boundaryMatch[1].trim().replace(/^"|"$/g, ''));
+        const out: { filename: string, data: Buffer }[] = [];
         let start = raw.indexOf(delim);
         while (start >= 0) {
             const partStart = start + delim.length;
+            if (raw[partStart] === 0x2d && raw[partStart + 1] === 0x2d) {
+                break; // closing "--"
+            }
             const next = raw.indexOf(delim, partStart);
-            const part = raw.subarray(partStart, next >= 0 ? next : raw.length);
+            let partEnd = next >= 0 ? next : raw.length;
+            if (partEnd >= 2 && raw[partEnd - 2] === 0x0d && raw[partEnd - 1] === 0x0a) {
+                partEnd -= 2;
+            }
+            const part = raw.subarray(partStart, partEnd);
             const headerEnd = part.indexOf('\r\n\r\n');
             if (headerEnd >= 0) {
                 const headers = part.subarray(0, headerEnd).toString();
                 const nameMatch = headers.match(/name="([^"]*)"/);
                 if (nameMatch && nameMatch[1] === fieldName) {
                     const fileMatch = headers.match(/filename="([^"]*)"/);
-                    let data = part.subarray(headerEnd + 4);
-                    if (data.length >= 2 && data[data.length - 2] === 13 && data[data.length - 1] === 10) {
-                        data = data.subarray(0, data.length - 2);
-                    }
-                    return { filename: fileMatch ? fileMatch[1] : 'upload.bin', data };
+                    const data = part.subarray(headerEnd + 4);
+                    out.push({ filename: fileMatch ? fileMatch[1] : 'upload.bin', data });
                 }
             }
             start = next;
         }
-        return null;
+        return out;
     }
 
     moveSubtree(from: string, to: string): void {
