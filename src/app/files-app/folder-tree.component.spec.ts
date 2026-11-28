@@ -17,90 +17,208 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
-import { STUB_MAT_ICON_REGISTRY } from './files-test-icon-registry';
+import { TestBed } from '@angular/core/testing';
+import { HttpClientTestingModule, HttpTestingController, TestRequest } from '@angular/common/http/testing';
 
-import { TestBed, ComponentFixture } from '@angular/core/testing';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { Observable, of } from 'rxjs';
-
-import { MatTreeModule } from '@angular/material/tree';
-import { MatIconModule } from '@angular/material/icon';
-import { MatLegacyButtonModule as MatButtonModule } from '@angular/material/legacy-button';
-
-import { FolderTreeComponent, DirectoryNode } from './folder-tree.component';
+import { FolderTreeComponent } from './folder-tree.component';
 import { FileStorageService } from './files-storage.service';
 import { FilesChangesService } from './files-changes.service';
 import { FileEntry } from './files.model';
 
-const dir = (parent: string, name: string): FileEntry => ({
-    name, path: (parent === '/' ? '' : parent) + '/' + name,
-    type: 'directory', size: 0, mtime: 1, has_children: true,
-});
+function dirEntry(name: string, hasChildren = false): FileEntry {
+    return {
+        name, path: '/' + name, type: 'directory', size: 0,
+        mtime: 1704067200, has_children: hasChildren,
+    };
+}
 
-describe('FolderTreeComponent', () => {
-    let mock: { dirs: { [path: string]: FileEntry[] }, listAll(path: string): Observable<FileEntry[]> };
-    let fixture: ComponentFixture<FolderTreeComponent>;
+function listResult(entries: FileEntry[], total = entries.length) {
+    return { status: 'success', result: { total, offset: 0, limit: 200, entries } };
+}
+
+// Inside a matcher predicate Angular hands us the RAW wire-encoded params,
+// so path comparisons decode before matching.
+function pathMatches(r: { params: { get(k: string): string | null; }; }, want: string): boolean {
+    return decodeURIComponent(r.params.get('path') ?? '') === want;
+}
+
+// Audit finding 5 regression suite: the folder tree used to run reloads and
+// node loads as untracked, unordered requests -- a slow response from an
+// obsolete refresh could overwrite newer state, requests could outlive the
+// component, background refreshes collapsed expanded folders, and a node
+// that failed to load could not be re-opened.
+describe('FolderTreeComponent async lifecycle (audit F5)', () => {
     let component: FolderTreeComponent;
-
-    const many = (parent: string, n: number) =>
-        Array.from({ length: n }, (_, i) => dir(parent, 'd' + i));
+    let httpMock: HttpTestingController;
+    let changes: FilesChangesService;
 
     beforeEach(() => {
-        mock = {
-            dirs: {},
-            listAll(path: string): Observable<FileEntry[]> { return of(this.dirs[path] || []); },
-        };
-        mock.dirs['/'] = many('/', 30);            // far more than the mock's 25-item page
-        mock.dirs['/d0'] = many('/d0', 40);        // nested folder with >25 subfolders
+        TestBed.resetTestingModule();
         TestBed.configureTestingModule({
-            declarations: [FolderTreeComponent],
-            imports: [NoopAnimationsModule, MatTreeModule, MatIconModule, MatButtonModule],
-            providers: [
-            STUB_MAT_ICON_REGISTRY, { provide: FileStorageService, useValue: mock }],
+            imports: [HttpClientTestingModule],
+            providers: [FileStorageService, FilesChangesService],
         });
-        fixture = TestBed.createComponent(FolderTreeComponent);
+        const fixture = TestBed.createComponent(FolderTreeComponent);
         component = fixture.componentInstance;
-        fixture.detectChanges();
+        httpMock = TestBed.inject(HttpTestingController);
+        changes = TestBed.inject(FilesChangesService);
+        fixture.detectChanges(); // ngOnInit starts the first root load
     });
 
-    it('enumerates every root folder, not just the first page', () => {
-        expect(component.dataSource.data.length).toBe(30);
-        const names = component.dataSource.data.map((n) => n.name);
-        expect(names).toContain('d0');
-        expect(names).toContain('d29');
+    afterEach(() => httpMock.verify({ ignoreCancelled: true }));
+
+    function rootRequest(): TestRequest {
+        return httpMock.expectOne((r) => pathMatches(r, '/') && r.params.get('offset') === '0');
+    }
+
+    function subRequest(): TestRequest {
+        return httpMock.expectOne((r) => pathMatches(r, '/sub') && r.params.get('offset') === '0');
+    }
+
+    function isCancelled(req: TestRequest): boolean {
+        return (req as unknown as { cancelled?: boolean; }).cancelled === true;
+    }
+
+    it('loads the root listing through the list endpoint', () => {
+        rootRequest().flush(listResult([dirEntry('docs'), dirEntry('photos')]));
+        expect(component.dataSource.data.map((n) => n.name)).toEqual(['docs', 'photos']);
     });
 
-    it('loads all children of an expanded folder, not just the first 25', () => {
+    it('cancels the older reload when a newer one starts', () => {
+        // listAll() chains single-flight (switchMap), so starting reload #2
+        // CANCELS reload #1's request outright: the older answer can never
+        // land to overwrite the newer tree.
+        const req1 = rootRequest();
+        changes.notifyChange(); // starts a second root reload
+        expect(isCancelled(req1)).toBe(true, 'the superseded root request must be cancelled');
+        const req2 = rootRequest();
+        req2.flush(listResult([dirEntry('newer')]));
+        expect(component.dataSource.data.map((n) => n.name)).toEqual(['newer']);
+    });
+
+    it('applies nothing when a root response arrives after destroy', () => {
+        // Destroy while the root load is in flight: the tracked subscription
+        // is cancelled at teardown -- the request is cancelled outright and
+        // no answer can reach the component.
+        const req = rootRequest();
+        component.ngOnDestroy();
+        expect(isCancelled(req)).toBe(true, 'destroy must cancel the outstanding request');
+        expect(component.dataSource.data.length).toBe(0,
+            'destroyed component must not apply late responses');
+    });
+
+    it('cancels node requests when destroyed mid-load', () => {
+        rootRequest().flush(listResult([dirEntry('sub', true)]));
         const node = component.dataSource.data[0];
-        expect(mock.dirs['/d0'].length).toBe(40);
-        expect(node.path).toBe('/d0');
-        expect(node.hasChildren).toBe(true);
         component.loadNode(node);
-        expect(node.children.length).toBe(40);
-        expect(node.loaded).toBe(true);
+        const nodeReq = subRequest();
+        component.ngOnDestroy();
+        expect(isCancelled(nodeReq)).toBe(true, 'destroy must cancel outstanding node requests');
+        expect(node.loaded).toBe(false);
+        expect(node.children.length).toBe(0);
     });
 
-    it('reloads the whole tree when a Files mutation is signalled', () => {
-        const changes = TestBed.inject(FilesChangesService);
-        // A new nested folder appears at the root after a create.
-        mock.dirs['/'] = [...many('/', 30), dir('/', 'freshlyMade')];
-        changes.notifyChange();
-        fixture.detectChanges();
-        const names = component.dataSource.data.map((n) => n.name);
-        expect(names).toContain('freshlyMade');
-        expect(component.dataSource.data.length).toBe(31);
-    });
-
-    it('a renamed folder is reflected even though it was expanded', () => {
+    it('keeps only the newest answer when a node is re-requested', () => {
+        // Forcing node.loaded = false (the refresh path) and calling
+        // loadNode again cancels the older page request for the same node
+        // and applies only the newest answer.
+        rootRequest().flush(listResult([dirEntry('sub', true)]));
         const node = component.dataSource.data[0];
-        component.loadNode(node);            // expand /d0 (children cached)
-        // Simulate a rename of the expanded node at the mock level.
-        mock.dirs['/'] = mock.dirs['/'].map((e) =>
-            e.name === 'd0' ? { ...e, name: 'renamed', path: '/renamed' } : e);
-        TestBed.inject(FilesChangesService).notifyChange();
-        fixture.detectChanges();
-        const names = component.dataSource.data.map((n: DirectoryNode) => n.name);
-        expect(names).not.toContain('d0');
-        expect(names).toContain('renamed');
+        component.loadNode(node);
+        const stale = subRequest();
+        node.loaded = false;
+        component.loadNode(node); // fresh request for the same node
+        expect(isCancelled(stale)).toBe(true, 'the superseded node request must be cancelled');
+        const fresh = subRequest();
+        fresh.flush(listResult([dirEntry('fresh-child')]));
+        expect(node.children.map((n) => n.name)).toEqual(['fresh-child']);
+    });
+
+    it('preserves expanded folders across change-triggered reloads', () => {
+        rootRequest().flush(listResult([dirEntry('sub', true)]));
+        const node = component.dataSource.data[0];
+        component.treeControl.expand(node);
+        component.loadNode(node);
+        subRequest().flush(listResult([dirEntry('inner')]));
+
+        changes.notifyChange(); // refresh invalidates the tree
+        rootRequest().flush(listResult([dirEntry('sub', true)]));
+        // The refreshed 'sub' node must re-open and re-fetch its children.
+        subRequest().flush(listResult([dirEntry('inner')]));
+        const reread = component.dataSource.data[0];
+        expect(component.treeControl.isExpanded(reread)).toBe(true);
+        expect(reread.children.map((n) => n.name)).toEqual(['inner']);
+    });
+});
+
+// Audit finding 5, second half: listAll() used to advance the offset by the
+// page size it REQUESTED. When the backend caps responses below the request,
+// entries were silently skipped -- folders with more children than one page
+// showed up incomplete in the tree.
+describe('FileStorageService.listAll paging (audit F5)', () => {
+    let service: FileStorageService;
+    let httpMock: HttpTestingController;
+
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+        TestBed.configureTestingModule({ imports: [HttpClientTestingModule] });
+        service = TestBed.inject(FileStorageService);
+        httpMock = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => httpMock.verify());
+
+    function listPage(path: string, offset: string): TestRequest {
+        return httpMock.expectOne((r) =>
+            r.url === '/rest/v1/files/list'
+            && pathMatches(r, path)
+            && r.params.get('offset') === offset);
+    }
+
+    function pageContents(offset: string, count: number): FileEntry[] {
+        return Array.from({ length: count }, (_, i) => dirEntry('e' + (Number(offset) + i)));
+    }
+
+    it('advances the offset by the number of entries actually returned', (done) => {
+        const offsets: string[] = [];
+        let collected: FileEntry[] | null = null;
+        service.listAll('/big').subscribe((entries) => collected = entries);
+
+        // Backend caps every page at 60 entries although 200 were requested:
+        // the pager must follow the ACTUAL page sizes, not skip by 200.
+        // 60+60+60+30 exactly fills the promised total of 210.
+        const answer = (offset: string, count: number) => {
+            const req = listPage('/big', offset);
+            offsets.push(offset);
+            req.flush(listResult(pageContents(offset, count), 210));
+        };
+        answer('0', 60);
+        answer('60', 60);
+        answer('120', 60);
+        answer('180', 30);
+        setTimeout(() => {
+            expect(offsets).toEqual(['0', '60', '120', '180']);
+            expect((collected as unknown as FileEntry[]).length).toBe(210);
+            done();
+        }, 0);
+    });
+
+    it('stops instead of spinning when a page makes no progress', (done) => {
+        let emitted = 0;
+        let collected: FileEntry[] | null = null;
+        service.listAll('/weird').subscribe((entries) => { collected = entries; emitted++; });
+        // Page 1 advances normally but promises far more than it delivers:
+        listPage('/weird', '0').flush(listResult([dirEntry('only')], 999));
+        // Page 2 returns NOTHING while total still claims 999: a client that
+        // blindly advances offsets would request offset=1 forever. The pager
+        // must halt and hand over the partial collection exactly once.
+        listPage('/weird', '1').flush(listResult([], 999));
+        setTimeout(() => {
+            httpMock.expectNone((r) =>
+                r.url === '/rest/v1/files/list' && pathMatches(r, '/weird'));
+            expect(emitted).toBe(1);
+            expect((collected as unknown as FileEntry[]).length).toBe(1);
+            done();
+        }, 0);
     });
 });
