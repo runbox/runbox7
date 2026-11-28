@@ -203,6 +203,15 @@ paths:
     post:
       tags: [files]
       summary: Copy entries (recursively for directories)
+      description: >
+        A copy allocates NEW bytes, so a conforming backend charges
+        the whole batch -- every file in every selected subtree,
+        nested directories included -- against the remaining account
+        quota BEFORE mutating anything, and rejects an over-quota
+        batch with 413 leaving the tree completely unchanged. A move
+        allocates no new bytes and must never be refused on quota
+        grounds (the mock implements and the e2e suite pins exactly
+        these semantics).
       requestBody:
         required: true
         content:
@@ -231,6 +240,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          description: Copy batch would exceed the remaining account quota.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /delete:
     post:
@@ -269,7 +284,7 @@ paths:
       description: >
         One request per file (allows per-file progress + cancellation, which
         the Runbox 6 uploader lacks). Bodies larger than the account quota
-        remaining (mock backend: 25 MB) must be rejected with 413.
+        remaining (mock backend: 10 MiB) must be rejected with 413.
       parameters:
         - $ref: '#/components/parameters/path'
         - name: filename
@@ -315,7 +330,7 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
         '413':
-          description: Body exceeds the per-file size limit.
+          description: Body would exceed the remaining account quota.
           content:
             application/json:
               schema:
@@ -331,9 +346,27 @@ paths:
         so previews cannot execute against the Runbox origin.
       parameters:
         - $ref: '#/components/parameters/path'
+        - name: Range
+          in: header
+          required: false
+          description: >
+            Standard byte-window request (bytes=start-end). Backends
+            that honour it answer 206 with a Content-Range header;
+            the sample mock backend implements precisely this header
+            window (pinned by an e2e byte-slice test). The frontend
+            additionally sends rangeStart/rangeEnd query parameters
+            for backends that prefer them -- the mock ignores those.
+            Range support stays advisory: callers re-cap size.
       responses:
         '200':
           description: File bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Requested byte slice, Content-Range header set
           content:
             application/octet-stream:
               schema:
@@ -345,7 +378,7 @@ paths:
   /download:
     get:
       tags: [files]
-      summary: Download a file (Content-Disposition: attachment)
+      summary: 'Download a file (Content-Disposition: attachment)'
       parameters:
         - $ref: '#/components/parameters/path'
       responses:

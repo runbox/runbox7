@@ -99,8 +99,10 @@ endpoint exists. Requirements for connecting the frontend to real storage:
 4. Serve `/files/view` with `Content-Security-Policy: sandbox` and
    `X-Content-Type-Options: nosniff`; `/files/download` with
    `Content-Disposition: attachment`.
-5. Reject bodies above the per-file quota with 413 and name conflicts with
-   409 (the UI already handles both).
+5. Reject bodies that would push usage past the remaining account quota
+   with 413 -- for uploads AND whole copy batches (a copy allocates new
+   bytes, a move does not) -- and name conflicts with 409 (the UI
+   handles both).
 6. Optional future work: expose the same operations over WebDAV; the
    frontend only depends on the abstract `FilesStorageService` surface.
 
