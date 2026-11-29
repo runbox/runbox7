@@ -197,21 +197,40 @@ export class FileStorageService {
     }
 
     // Turns HTTP failures into actionable user-facing messages
-    private handleError(response: HttpErrorResponse | FileStorageError): Observable<never> {
+    private handleError(response: HttpErrorResponse | FileStorageError | string): Observable<never> {
         if (response instanceof FileStorageError) {
             return throwError(() => response); // raised by our own validators
         }
-        let message = 'File operation failed';
-        if (response.status === 0) {
-            message = 'Network error - the file storage server could not be reached';
-        } else if (response.error && typeof response.error === 'object' && response.error.msg) {
-            message = response.error.msg;
-        } else if (response.error instanceof Blob) {
-            message = 'File operation failed (HTTP ' + response.status + ')';
-        } else if (response.statusText) {
-            message = response.statusText;
+        // The global RMMHttpInterceptorService rethrows EVERY HttpErrorResponse
+        // as its message STRING ("Http failure response for <url>: <code>
+        // <statusText>"), so in the shipped app a plain string -- not an
+        // HttpErrorResponse -- is all this handler ever receives for HTTP
+        // failures. Recover the status code from that string; without this,
+        // network failures (status 0) silently degrade to the generic
+        // "File operation failed" wording end to end.
+        const httpError: HttpErrorResponse | undefined =
+            response instanceof HttpErrorResponse ? response : undefined;
+        let status: number | undefined = httpError ? httpError.status : undefined;
+        if (httpError === undefined && typeof response === 'string') {
+            const matches = Array.from(response.matchAll(/:\s*(\d{1,3})\s/g));
+            if (matches.length) {
+                // The status sits last: the URL itself could contain colons.
+                status = parseInt(matches[matches.length - 1][1], 10);
+            }
         }
-        return throwError(() => new FileStorageError(message, response.status));
+        let message = 'File operation failed';
+        if (status === 0) {
+            message = 'Network error - the file storage server could not be reached';
+        } else if (httpError && httpError.error && typeof httpError.error === 'object' && httpError.error.msg) {
+            message = httpError.error.msg;
+        } else if (httpError && httpError.error instanceof Blob) {
+            message = 'File operation failed (HTTP ' + status + ')';
+        } else if (httpError && httpError.statusText) {
+            message = httpError.statusText;
+        } else if (httpError === undefined && status !== undefined) {
+            message = 'File operation failed (HTTP ' + status + ')';
+        }
+        return throwError(() => new FileStorageError(message, status));
     }
 }
 
