@@ -29,8 +29,12 @@ Wiring into the existing app (small patches, see commit series):
 * `src/app/app.module.ts` — lazy route
   `{ path: 'files', loadChildren: () => import('./files-app/files.module')... }`
   inside the authenticated route tree.
-* `src/app/menu/headertoolbar.component.html` — the Files menu entry now uses
-  `routerLink="/files"` instead of `href="/files" target="rmm6"`.
+* `src/app/menu/headertoolbar.component.ts/.html` — the Files menu entry is
+  capability-gated: when the backend serves the Files REST contract it is a
+  native SPA link (`routerLink="/files"`, `#filesNativeLink`); otherwise it
+  falls back to the original `href="/files" target="rmm6"` legacy entry
+  (`#filesLegacyLink`), so installations without the new backend are
+  unaffected. `e2e/cypress/integration/files-capability.ts` pins both shapes.
 * `src/app/compose/compose.component.*` — "Attach from Files" toolbar button;
   opens `FilesAttachDialogComponent` (dynamic import keeps it in the lazy
   chunk), fetches the selected entries via `/files/view`, and feeds them to
@@ -84,6 +88,12 @@ gives per-file progress bars and per-file cancellation
   contract in-memory: seeded folders (`Documents`, `Photos`, `empty`,
   `many` with 60 files), validation errors (400/404/409/413), multipart and
   raw uploads.
+* Adversarial specs from the post-feature QA audit cycles: seeded desk
+  walk + error mapping behind the upstream error interceptor
+  (`files-desk.stress.spec.ts`), folder-tree rendering asserted against
+  the real DOM (`folder-tree.component.spec.ts`), and Cypress
+  `files-stress.ts` (paginated 300-folder trees, multi-page children,
+  contract-breaking responses, rapid navigation).
 
 ## Backend integration requirements (Runbox side)
 
