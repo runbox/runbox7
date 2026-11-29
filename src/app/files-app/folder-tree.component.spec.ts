@@ -32,9 +32,9 @@ import { FileStorageService } from './files-storage.service';
 import { FilesChangesService } from './files-changes.service';
 import { FileEntry } from './files.model';
 
-function dirEntry(name: string, hasChildren = false): FileEntry {
+function dirEntry(name: string, hasChildren = false, path = '/' + name): FileEntry {
     return {
-        name, path: '/' + name, type: 'directory', size: 0,
+        name, path, type: 'directory', size: 0,
         mtime: 1704067200, has_children: hasChildren,
     };
 }
@@ -446,5 +446,23 @@ describe('FolderTreeComponent renders opened children in the DOM (audit cycle 2)
         fixture.detectChanges();
         expect(renderedRows())
             .toEqual(['sub', 'inner-child', 'new-sub'], 'restored expansion must render children');
+    });
+
+    it('renders children at three levels of depth when expanded step by step (audit cycle 3)', () => {
+        // Adversarial probe against the cycle-2 flat-pipeline fix: the
+        // differ must keep inserting at EVERY depth, not just level 1.
+        // Contract-faithful entries: like the mock server, every LIST
+        // response carries FULL paths (path: p), not bare names.
+        requestFor('/').flush(listResult([dirEntry('a', true, '/a')]));
+        fixture.detectChanges();
+        clickToggle('a');
+        requestFor('/a').flush(listResult([dirEntry('b', true, '/a/b')]));
+        fixture.detectChanges();
+        expect(renderedRows()).toEqual(['a', 'b']);
+        clickToggle('b');
+        requestFor('/a/b').flush(listResult([dirEntry('leaf', false, '/a/b/leaf')]));
+        fixture.detectChanges();
+        expect(renderedRows())
+            .toEqual(['a', 'b', 'leaf'], 'grandchildren must render under the expanded mid folder');
     });
 });

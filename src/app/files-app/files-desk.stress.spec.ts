@@ -481,4 +481,86 @@ describe('FilesDeskComponent behind the upstream RMM interceptor error shape', (
         httpMock.verify();
         tick(2000);
     }));
+
+    it('maps a 404 through the rethrown string into the coded message (audit cycle 3)', fakeAsync(() => {
+        // Adversarial probe: the string path must recover NON-zero codes too,
+        // not just the status-0 network case proven in cycle 2.
+        fixture.detectChanges(); // fires the initial list + quota GETs
+        const httpMock = TestBed.inject(HttpTestingController);
+        const listReq = httpMock.match((req) => req.url.startsWith('/rest/v1/files/list'));
+        expect(listReq.length).toBe(1);
+        listReq[0].error(new ProgressEvent('http error'), { status: 404, statusText: 'Not Found' });
+        const quotaReq = httpMock.match((req) => req.url.startsWith('/rest/v1/files/quota'));
+        quotaReq[0].error(new ProgressEvent('http error'), { status: 404, statusText: 'Not Found' });
+        tick();
+        fixture.detectChanges();
+        // The client receives only the string
+        // "Http failure response for .../list?...: 404 Not Found".
+        expect(component.error).toBe('File operation failed (HTTP 404)');
+        expect((fixture.nativeElement as HTMLElement).querySelector('#filesErrorState')).not.toBeNull();
+        httpMock.verify();
+        tick(2000);
+    }));
+});
+
+describe('FilesDeskComponent with a non-HTTP error in the chain (audit cycle 3)', () => {
+    // Adversarial probe: a middleware failure that is NOT an
+    // HttpErrorResponse and not a string must not crash the error adapter
+    // (handleError runs matchAll etc. only on shapes it actually understands).
+    class JunkErrorInterceptor implements HttpInterceptor {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        intercept(req: HttpRequest<any>, next: HttpHandler): Observable<HttpEvent<any>> {
+            return next.handle(req).pipe(catchError(() => throwError(() => new Error('boom'))));
+        }
+    }
+
+    let component: FilesDeskComponent;
+    let fixture: ComponentFixture<FilesDeskComponent>;
+
+    beforeEach(() => {
+        TestBed.configureTestingModule({
+            declarations: [FilesDeskComponent],
+            imports: [
+                NoopAnimationsModule,
+                HttpClientTestingModule,
+                FormsModule,
+                DialogModule,
+                MatIconModule,
+                MatSortModule,
+                MatButtonModule,
+                MatCheckboxModule,
+                MatFormFieldModule,
+                MatInputModule,
+                MatMenuModule,
+                MatPaginatorModule,
+                MatProgressBarModule,
+                MatSnackBarModule,
+                MatTableModule,
+                MatTooltipModule,
+            ],
+            providers: [
+                STUB_MAT_ICON_REGISTRY,
+                { provide: HTTP_INTERCEPTORS, useClass: JunkErrorInterceptor, multi: true },
+            ],
+        });
+        fixture = TestBed.createComponent(FilesDeskComponent);
+        component = fixture.componentInstance;
+        fixture.componentRef.setInput('path', '/docs');
+    });
+
+    it('falls back to the generic message without crashing', fakeAsync(() => {
+        fixture.detectChanges(); // fires the initial list + quota GETs
+        const httpMock = TestBed.inject(HttpTestingController);
+        const listReq = httpMock.match((req) => req.url.startsWith('/rest/v1/files/list'));
+        expect(listReq.length).toBe(1);
+        listReq[0].error(new ProgressEvent('x'), { status: 500, statusText: 'Server Error' });
+        const quotaReq = httpMock.match((req) => req.url.startsWith('/rest/v1/files/quota'));
+        quotaReq[0].error(new ProgressEvent('x'), { status: 500, statusText: 'Server Error' });
+        tick();
+        fixture.detectChanges();
+        expect(component.error).toBe('File operation failed');
+        expect((fixture.nativeElement as HTMLElement).querySelector('#filesErrorState')).not.toBeNull();
+        httpMock.verify();
+        tick(2000);
+    }));
 });
