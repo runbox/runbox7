@@ -18,8 +18,8 @@
 // ---------- END RUNBOX LICENSE ----------
 
 import { Component, EventEmitter, Input, OnDestroy, OnInit, Output } from '@angular/core';
-import { NestedTreeControl } from '@angular/cdk/tree';
-import { MatTreeNestedDataSource } from '@angular/material/tree';
+import { FlatTreeControl } from '@angular/cdk/tree';
+import { MatTreeFlatDataSource, MatTreeFlattener } from '@angular/material/tree';
 import { Subscription } from 'rxjs';
 
 import { FileStorageService } from './files-storage.service';
@@ -32,6 +32,10 @@ export interface DirectoryNode {
     hasChildren: boolean;
     loaded: boolean;
     children: DirectoryNode[];
+    // Depth annotation maintained by the tree flattener for the renderer;
+    // it is written onto the SAME node object, keeping node identity stable
+    // for the expansion model.
+    level?: number;
 }
 
 function toNode(entry: FileEntry): DirectoryNode {
@@ -53,8 +57,28 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
     @Input() currentPath = '/';
     @Output() navigate = new EventEmitter<string>();
 
-    treeControl = new NestedTreeControl<DirectoryNode>((node) => node.children);
-    dataSource = new MatTreeNestedDataSource<DirectoryNode>();
+    // Audit cycle 2: the nested datasource emitted ONLY the root array, so
+    // the CDK node differ never saw the lazily loaded children: expanding a
+    // folder updated the model (expansion + children) but inserted NOTHING
+    // into the DOM -- subfolders stayed invisible in the sidebar and in the
+    // Move dialog while the model claimed they were there.
+    // The flat pipeline is Material's documented lazy-rendering pattern: on
+    // EVERY data change OR expansion change the datasource re-emits the
+    // visible (expansion-filtered) rows, and the node differ inserts or
+    // removes exactly the delta in the DOM. The flattener writes the row
+    // level onto the SAME node objects, so node identity -- expansion
+    // model entries, differ tracking, cached children -- all survive.
+    treeControl = new FlatTreeControl<DirectoryNode>(
+        (node) => node.level ?? 0,
+        (node) => node.hasChildren,
+    );
+    private treeFlattener = new MatTreeFlattener(
+        (node: DirectoryNode, level: number) => Object.assign(node, { level }),
+        (node: DirectoryNode) => node.level ?? 0,
+        (node: DirectoryNode) => node.hasChildren,
+        (node: DirectoryNode) => node.children,
+    );
+    dataSource = new MatTreeFlatDataSource(this.treeControl, this.treeFlattener);
 
     // Audit finding 5: the tree used to run reloads and node loads as
     // untracked, unordered requests. A slow response from an obsolete
@@ -205,7 +229,8 @@ export class FolderTreeComponent implements OnInit, OnDestroy {
                         this.treeControl.expand(child);
                     }
                 }
-                // re-assign to make the nested datasource notice the mutation
+                // re-assign so the datasource re-flattens: the differ then
+                // inserts the newly loaded children rows into the DOM
                 this.dataSource.data = [...this.dataSource.data];
             },
             error: () => {
