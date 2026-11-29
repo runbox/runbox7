@@ -17,8 +17,15 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
-import { TestBed } from '@angular/core/testing';
+import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { HttpClientTestingModule, HttpTestingController, TestRequest } from '@angular/common/http/testing';
+import { NoopAnimationsModule } from '@angular/platform-browser/animations';
+
+import { MatTreeModule } from '@angular/material/tree';
+import { MatIconModule } from '@angular/material/icon';
+import { MatLegacyButtonModule as MatButtonModule } from '@angular/material/legacy-button';
+
+import { STUB_MAT_ICON_REGISTRY } from './files-test-icon-registry';
 
 import { FolderTreeComponent } from './folder-tree.component';
 import { FileStorageService } from './files-storage.service';
@@ -333,5 +340,111 @@ describe('FolderTreeComponent sibling concurrency (audit round 4 F2)', () => {
         expect(component.treeControl.isExpanded(beta2)).toBe(true);
         expect(alpha2.children.map((n) => n.name)).toEqual(['a-child']);
         expect(beta2.children.map((n) => n.name)).toEqual(['b-child']);
+    });
+});
+
+// Audit cycle 2, confirmed defect: the tree's model expanded correctly --
+// treeControl.isExpanded(node) true, node.children populated, dataSource
+// re-assigned -- yet a live component dump of the SHIPPED app showed the
+// rendered DOM still contained ONLY the root rows: the lazily loaded
+// children were never inserted into the view at all (neither in the sidebar
+// tree nor in the Move dialog). Every test above asserts model state, so
+// none of them noticed. This suite renders the real Material tree template
+// and asserts what the USER sees: rows appearing when a folder opens and
+// disappearing when it closes.
+describe('FolderTreeComponent renders opened children in the DOM (audit cycle 2)', () => {
+    let fixture: ComponentFixture<FolderTreeComponent>;
+    let component: FolderTreeComponent;
+    let httpMock: HttpTestingController;
+
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+        TestBed.configureTestingModule({
+            declarations: [FolderTreeComponent],
+            imports: [
+                HttpClientTestingModule,
+                NoopAnimationsModule,
+                MatTreeModule,
+                MatIconModule,
+                MatButtonModule,
+            ],
+            providers: [
+                FileStorageService,
+                FilesChangesService,
+                STUB_MAT_ICON_REGISTRY,
+            ],
+        });
+        fixture = TestBed.createComponent(FolderTreeComponent);
+        component = fixture.componentInstance;
+        httpMock = TestBed.inject(HttpTestingController);
+        fixture.detectChanges(); // ngOnInit starts the first root load
+    });
+
+    afterEach(() => httpMock.verify({ ignoreCancelled: true }));
+
+    function requestFor(path: string): TestRequest {
+        return httpMock.expectOne((r) =>
+            pathMatches(r, path) && r.params.get('offset') === '0');
+    }
+
+    function clickToggle(name: string): void {
+        const toggle = fixture.nativeElement
+            .querySelector(`button[aria-label="Toggle folder ${name}"]`) as HTMLButtonElement | null;
+        expect(toggle).toBeTruthy(`a toggle button for '${name}' must be rendered`);
+        toggle?.click(); // a real user click: toggles expansion AND loads children
+    }
+
+    function renderedRows(): string[] {
+        return Array.from(fixture.nativeElement.querySelectorAll('.treeFolder'))
+            .map((el: Element) => (el.textContent ?? '').trim());
+    }
+
+    it('inserts a folders children into the DOM when it is toggled open', () => {
+        requestFor('/').flush(listResult([dirEntry('sub', true), dirEntry('other')]));
+        fixture.detectChanges();
+        expect(renderedRows()).toEqual(['sub', 'other'],
+            'the loaded root folders must be rendered');
+
+        clickToggle('sub');
+
+        requestFor('/sub').flush(listResult([dirEntry('inner-child')]));
+        fixture.detectChanges();
+
+        // Correct tree rendering is depth-first: the loaded child sits in
+        // the DOM directly under its parent folder, not appended after the
+        // roots. (Before the cycle-2 fix NOTHING was inserted at all.)
+        expect(renderedRows())
+            .toEqual(['sub', 'inner-child', 'other'], 'children must appear in the DOM');
+
+        // And collapsing the folder must take them out of the DOM again.
+        clickToggle('sub');
+        fixture.detectChanges();
+        expect(renderedRows())
+            .toEqual(['sub', 'other'], 'children must be removed on collapse');
+
+        // Re-expanding shows them WITHOUT a refetch (cached in this generation).
+        clickToggle('sub');
+        fixture.detectChanges();
+        expect(renderedRows()).toEqual(['sub', 'inner-child', 'other']);
+        httpMock.expectNone((r) => pathMatches(r, '/sub'));
+    });
+
+    it('re-renders children of an expanded folder after a background refresh', () => {
+        requestFor('/').flush(listResult([dirEntry('sub', true)]));
+        fixture.detectChanges();
+        clickToggle('sub');
+        requestFor('/sub').flush(listResult([dirEntry('inner-child')]));
+        fixture.detectChanges();
+        expect(renderedRows()).toEqual(['sub', 'inner-child']);
+
+        // A Files mutation refreshes the whole tree; the expanded folder is
+        // remembered and re-opened -- its children must be back in the DOM.
+        component.reload();
+        requestFor('/').flush(listResult([dirEntry('sub', true)]));
+        fixture.detectChanges();
+        requestFor('/sub').flush(listResult([dirEntry('inner-child'), dirEntry('new-sub')]));
+        fixture.detectChanges();
+        expect(renderedRows())
+            .toEqual(['sub', 'inner-child', 'new-sub'], 'restored expansion must render children');
     });
 });
