@@ -18,6 +18,7 @@
 // ---------- END RUNBOX LICENSE ----------
 
 import { catchError, map } from 'rxjs/operators';
+import { FilesAvailabilityService } from '../files-app/files-availability.service';
 import {
   Component, Input, OnInit, Output, EventEmitter, ViewChild,
   ViewChildren,
@@ -28,7 +29,7 @@ import {
 } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 import DOMPurify from 'dompurify';
-import { HttpClient, HttpEvent, HttpEventType } from '@angular/common/http';
+import { HttpClient, HttpEvent, HttpEventType, HttpHeaders } from '@angular/common/http';
 
 import { MatButtonToggle } from '@angular/material/button-toggle';
 import { MatLegacyDialog as MatDialog } from '@angular/material/legacy-dialog';
@@ -107,6 +108,7 @@ export class SingleMailViewerComponent implements OnInit, DoCheck, AfterViewInit
   public mailContentHTMLWithImages: string = null;
   public mailContentHTMLWithoutImages: string = null;
   public fullMailDownloaded = false;
+  public filesNative = false;
 
   public showHTMLDecision = 'dontask';
   public showImagesDecision = 'dontask';
@@ -140,6 +142,7 @@ export class SingleMailViewerComponent implements OnInit, DoCheck, AfterViewInit
     private router: Router,
     private supportSnackBar: RunboxContactSupportSnackBar,
     private snackBar: MatSnackBar,
+    private filesAvail: FilesAvailabilityService,
     private contactsservice: ContactsService,
     private preferenceService: PreferencesService,
   ) {
@@ -264,6 +267,7 @@ export class SingleMailViewerComponent implements OnInit, DoCheck, AfterViewInit
   }
 
   public ngOnInit() {
+    this.filesAvail.available$.subscribe((v) => this.filesNative = v);
     this.messageActionsHandler.mailViewerComponent = this;
     // this.showHTMLDecision = localStorage.getItem(showHtmlDecisionKey);
     // Update 2020-12, now preferring resizerPercentageKey
@@ -804,6 +808,31 @@ export class SingleMailViewerComponent implements OnInit, DoCheck, AfterViewInit
         ProgressDialog.close();
       }
     });
+  }
+
+  /** Downloads one attachment and stores it into the Files root. */
+  public saveAttachmentToFiles(attachmentIndex: number) {
+    const attachment = this.mailObj.attachments[attachmentIndex];
+    this.http.get(
+      '/rest/v1/email/' + this.messageId + '/attachment/' + attachmentIndex,
+      { responseType: 'blob' }
+    ).subscribe(
+      (blob) => {
+        this.http.post(
+          '/rest/v1/files/upload?path=' + encodeURIComponent('/') +
+          '&filename=' + encodeURIComponent(attachment.filename),
+          blob,
+          { headers: new HttpHeaders({ 'Content-Type': attachment.contentType || 'application/octet-stream' }) }
+        ).subscribe(
+          () => this.snackBar.open(
+            `Saved "${attachment.filename}" to your Files`, 'OK', { duration: 4000 }),
+          (error) => this.snackBar.open(
+            `Could not save "${attachment.filename}" to Files: ` +
+            (error.error && error.error.msg ? error.error.msg : error.statusText), 'OK')
+        );
+      },
+      (error) => this.snackBar.open(`Could not download the attachment: ${error.statusText}`, 'OK')
+    );
   }
 
   public downloadAttachment(attachment: any) {

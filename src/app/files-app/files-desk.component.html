@@ -1,0 +1,162 @@
+<div class="filesDesk" id="filesDesk"
+     (dragover)="onDragOver($event)" (dragleave)="onDragLeave($event)" (drop)="onDrop($event)">
+
+  <div class="filesToolbar">
+    <div class="breadcrumbs" id="breadcrumbs" aria-label="Folder path">
+      <button mat-button (click)="navigate('/')" aria-label="Go to root folder" id="crumbRoot">
+        <mat-icon svgIcon="home-outline"></mat-icon>
+      </button>
+      <ng-container *ngFor="let crumb of pathSegments">
+        <span class="crumbSeparator">/</span>
+        <button mat-button (click)="navigate(crumb.path)">{{ crumb.name }}</button>
+      </ng-container>
+    </div>
+
+    <span class="toolbarSpacer"></span>
+
+    <mat-form-field class="searchField">
+      <input matInput id="filesSearch" placeholder="Search this folder" [value]="search"
+             (input)="searchInput.next($event.target.value)" aria-label="Search files in this folder" />
+      <button mat-button matSuffix *ngIf="search" id="filesSearchClear"
+              (click)="clearSearch()" aria-label="Clear search">
+        <mat-icon svgIcon="close"></mat-icon>
+      </button>
+    </mat-form-field>
+
+    <button mat-stroked-button id="newFolderButton" (click)="createFolder()">
+      <mat-icon svgIcon="folder-plus"></mat-icon> New folder
+    </button>
+
+    <input #filesUploadInput id="filesUploadInput" type="file" multiple [hidden]="true"
+           (change)="onFilesUploaded($event)" aria-label="Choose files to upload" />
+    <button mat-stroked-button id="uploadButton" (click)="uploadClicked()">
+      <mat-icon svgIcon="cloud-upload"></mat-icon> Upload
+    </button>
+  </div>
+
+  <div class="uploadQueue" id="uploadQueue" *ngIf="uploads.length" aria-label="Uploads in progress">
+    <div class="uploadTask" *ngFor="let task of uploads" [class.uploadFailed]="task.state === 'error'">
+      <span class="uploadName">{{ task.name }}</span>
+      <mat-progress-bar class="uploadProgress" [value]="task.progress"
+                        [attr.aria-label]="'Upload progress for ' + task.name"></mat-progress-bar>
+      <span class="uploadState">{{ task.message || task.state }}</span>
+      <button mat-icon-button class="cancelUploadButton" *ngIf="task.state === 'uploading' || task.state === 'queued'"
+              (click)="cancelUpload(task)" [attr.aria-label]="'Cancel upload of ' + task.name">
+        <mat-icon svgIcon="cancel"></mat-icon>
+      </button>
+    </div>
+  </div>
+
+  <div class="selectionBar" id="selectionBar" *ngIf="selection.size">
+    <span>{{ selection.size }} selected</span>
+    <span class="toolbarSpacer"></span>
+    <button mat-stroked-button id="selectionMoveButton" (click)="openMoveDialog(false)">Move</button>
+    <button mat-stroked-button id="selectionCopyButton" (click)="openMoveDialog(true)">Copy</button>
+    <button mat-stroked-button id="selectionDeleteButton" (click)="deleteSelected()">Delete</button>
+    <button mat-stroked-button id="selectionClearButton" (click)="clearSelection()">Clear</button>
+  </div>
+
+  <div *ngIf="loading" id="filesLoadingState" aria-label="Loading files">
+    <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+  </div>
+
+  <div *ngIf="error" id="filesErrorState" class="stateCard" role="alert">
+    <mat-icon svgIcon="alert"></mat-icon>
+    <span>{{ error }}</span>
+    <button mat-stroked-button id="retryButton" (click)="reload()">Retry</button>
+  </div>
+
+  <div *ngIf="!loading && !error && entries.length === 0" id="filesEmptyState" class="stateCard">
+    <mat-icon svgIcon="folder-open"></mat-icon>
+    <span *ngIf="search">No files match "{{ search }}"</span>
+    <span *ngIf="!search">This folder is empty. Drop files here, or use Upload.</span>
+  </div>
+
+  <table mat-table *ngIf="entries.length" id="filesTable" [dataSource]="entries" [class.rowsPending]="pendingNavigation"
+         [trackBy]="trackByPath" matSort matSortActive="name" matSortDirection="asc"
+         [attr.aria-label]="'Files in ' + path">
+    <ng-container matColumnDef="select">
+      <th mat-header-cell *matHeaderCellDef>
+        <mat-checkbox (change)="toggleAllSelected($event.checked)" [checked]="allSelected()"
+                      aria-label="Select all files in this folder"></mat-checkbox>
+      </th>
+      <td mat-cell *matCellDef="let entry">
+        <mat-checkbox (click)="$event.stopPropagation()"
+                      [checked]="selection.has(entry.path)"
+                      (change)="toggleSelected(entry, $event.checked)"
+                      [attr.aria-label]="'Select ' + entry.name"></mat-checkbox>
+      </td>
+    </ng-container>
+
+    <ng-container matColumnDef="name">
+      <th mat-header-cell *matHeaderCellDef mat-sort-header> Name </th>
+      <td mat-cell *matCellDef="let entry">
+        <span class="fileIcon">
+          <mat-icon svgIcon="{{ entry.type === 'directory' ? 'folder-outline' : 'file-document' }}"></mat-icon>
+        </span>
+        <span class="fileName">{{ entry.name }}</span>
+      </td>
+    </ng-container>
+
+    <ng-container matColumnDef="size">
+      <th mat-header-cell *matHeaderCellDef mat-sort-header> Size </th>
+      <td mat-cell *matCellDef="let entry">{{ formatSize(entry) }}</td>
+    </ng-container>
+
+    <ng-container matColumnDef="modified">
+      <th mat-header-cell *matHeaderCellDef mat-sort-header> Modified </th>
+      <td mat-cell *matCellDef="let entry">{{ entry.mtime * 1000 | date:'medium' }}</td>
+    </ng-container>
+
+    <ng-container matColumnDef="actions">
+      <th mat-header-cell *matHeaderCellDef> </th>
+      <td mat-cell *matCellDef="let entry">
+        <button mat-icon-button class="rowMenuButton" [matMenuTriggerFor]="rowMenu"
+                (click)="$event.stopPropagation()"
+                [attr.aria-label]="'Actions for ' + entry.name">
+          <mat-icon svgIcon="dots-vertical"></mat-icon>
+        </button>
+        <mat-menu #rowMenu="matMenu">
+          <button mat-menu-item *ngIf="!isDirectory(entry)" (click)="openFile(entry)" data-action="preview">
+            <mat-icon svgIcon="open-in-new"></mat-icon> Open
+          </button>
+          <button mat-menu-item *ngIf="!isDirectory(entry)" (click)="download(entry)" data-action="download">
+            <mat-icon svgIcon="download"></mat-icon> Download
+          </button>
+          <button mat-menu-item (click)="rename(entry)" data-action="rename">
+            <mat-icon svgIcon="pencil"></mat-icon> Rename
+          </button>
+          <button mat-menu-item (click)="moveOne(entry)" data-action="move">
+            <mat-icon svgIcon="folder-move"></mat-icon> Move
+          </button>
+          <button mat-menu-item (click)="copyOne(entry)" data-action="copy">
+            <mat-icon svgIcon="content-copy"></mat-icon> Copy
+          </button>
+          <button mat-menu-item (click)="confirmDelete([entry])" data-action="delete">
+            <mat-icon svgIcon="delete"></mat-icon> Delete
+          </button>
+        </mat-menu>
+      </td>
+    </ng-container>
+
+    <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+    <tr mat-row *matRowDef="let row; columns: displayedColumns;" class="fileRow"
+        [class.rowSelected]="selection.has(row.path)"
+        (click)="rowClick(row)"></tr>
+  </table>
+
+  <mat-paginator *ngIf="total > 0" id="filesPaginator"
+                 [length]="total" [pageSize]="pageSize" [pageIndex]="page"
+                 [pageSizeOptions]="[25, 50, 100]" showFirstLastButtons
+                 aria-label="Select page of files"></mat-paginator>
+
+  <div class="quotaFooter" id="quotaFooter" *ngIf="quota">
+    <span>{{ fmt(quota.used) }} of {{ fmt(quota.quota) }} used</span>
+    <mat-progress-bar [value]="100 * quota.used / (quota.quota || 1)"></mat-progress-bar>
+  </div>
+
+  <div class="dropzoneOverlay" id="filesDropzone" *ngIf="dragging">
+    <mat-icon svgIcon="cloud-upload"></mat-icon>
+    <span>Drop files to upload to {{ path }}</span>
+  </div>
+</div>

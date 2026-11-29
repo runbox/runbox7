@@ -1,0 +1,39 @@
+<h2 mat-dialog-title class="previewTitle">
+  {{ entry.name }}
+  <span class="previewSize">({{ formatSize() }})</span>
+</h2>
+
+<mat-dialog-content class="previewContent">
+  <mat-progress-bar *ngIf="loading" mode="indeterminate"></mat-progress-bar>
+
+  <div *ngIf="error" role="alert">{{ error }}</div>
+
+  <img *ngIf="kind === 'image' && safeUrl && !loading" [src]="safeUrl"
+       [alt]="'Preview of ' + entry.name" class="previewImage" />
+
+  <iframe *ngIf="kind === 'pdf' && safeUrl && !loading" [src]="safeUrl"
+          sandbox="" class="previewPdf" title="{{ 'Preview of ' + entry.name }}"></iframe>
+
+  <pre *ngIf="kind === 'text' && textContent !== null" class="previewText">{{ textContent }}</pre>
+  <p *ngIf="truncated" class="previewTruncated">Preview truncated - download the file to see all of it.</p>
+
+  <div *ngIf="tooLarge" class="previewUnsupported">
+    This file is too large to preview in the browser. You can download it instead.
+  </div>
+
+  <div *ngIf="contentMismatch" id="previewContentMismatch" class="previewUnsupported">
+    The contents of this file do not match what its name suggests, so no preview is shown.
+    You can download it instead.
+  </div>
+
+  <div *ngIf="kind === 'none'" class="previewUnsupported">
+    No in-browser preview is available for this file type. You can download it instead.
+  </div>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <a mat-stroked-button [href]="downloadUrl()" [download]="entry.name" id="previewDownloadButton">
+    <mat-icon svgIcon="download"></mat-icon> Download
+  </a>
+  <button mat-stroked-button mat-dialog-close id="previewCloseButton">Close</button>
+</mat-dialog-actions>

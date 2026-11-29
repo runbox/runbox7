@@ -8,6 +8,9 @@
             <button *ngIf="editing" mat-icon-button matTooltip="Attach files" id="attachDesktop" (click)="attachFilesClicked()">
                 <mat-icon svgIcon="attachment" style="transform: rotate(90deg)"></mat-icon>
             </button>
+            <button *ngIf="editing && filesNative" mat-icon-button matTooltip="Attach from Files" id="attachFromFilesButton" (click)="attachFromFilesClicked()">
+                <mat-icon svgIcon="folder-multiple-outline"></mat-icon>
+            </button>
             <button *ngIf="editing" [disabled]="saved" mat-icon-button id="saveDraft" (click)="submit()">
                 <mat-icon *ngIf="saved" svgIcon="cloud-check" matTooltip="Draft saved"></mat-icon>
                 <mat-icon *ngIf="!saved && !saveErrorMessage" svgIcon="content-save" matTooltip="Save draft"></mat-icon>
@@ -139,6 +142,9 @@
             <div class="draft-buttons">
                 <button *ngIf="editing" mat-icon-button matTooltip="Attach files" id="attachMobile" (click)="attachFilesClicked()">
                     <mat-icon svgIcon="attachment"></mat-icon>
+                </button>
+                <button *ngIf="editing && filesNative" mat-icon-button matTooltip="Attach from Files" id="attachFromFilesButtonMobile" (click)="attachFromFilesClicked()">
+                    <mat-icon svgIcon="folder-multiple-outline"></mat-icon>
                 </button>
                 <input #attachmentFileUploadInput type="file" [hidden]="true" multiple (change)="onFilesSelected($event)" />
             </div>

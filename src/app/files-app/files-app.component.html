@@ -1,0 +1,28 @@
+<mat-sidenav-container autosize class="filesApp">
+  <mat-sidenav #sidemenu
+               [mode]="mobile ? 'over' : 'side'"
+               [opened]="!mobile"
+               id="sideMenu">
+    <h3 class="sideNavHeader">Files</h3>
+    <mat-nav-list dense>
+      <app-sidenav-menu (closeMenu)="sideMenu.close()"></app-sidenav-menu>
+
+      <mat-list-item id="filesRootItem" (click)="navigate('/')"
+                     [class.selectedFolder]="path === '/'">
+        <mat-icon mat-list-icon svgIcon="home-outline"></mat-icon>
+        <p mat-line>All files</p>
+      </mat-list-item>
+
+      <mat-divider></mat-divider>
+
+      <folder-tree [currentPath]="path" (navigate)="navigate($event)"></folder-tree>
+    </mat-nav-list>
+  </mat-sidenav>
+
+  <mat-sidenav-content>
+    <button mat-button id="filesMenuToggle" *ngIf="mobile" (click)="sideMenu.open()">
+      <mat-icon svgIcon="menu"></mat-icon> Files
+    </button>
+    <files-desk [path]="path" (pathChange)="navigate($event)"></files-desk>
+  </mat-sidenav-content>
+</mat-sidenav-container>

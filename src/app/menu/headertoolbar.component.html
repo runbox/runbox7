@@ -20,7 +20,12 @@
     </a>
   </div>
   <div class="mainMenu">
-    <a mat-button href="/files" target="rmm6">
+    <a *ngIf="filesNative" mat-button routerLink="/files" id="filesNativeLink">
+      <mat-icon svgIcon="folder-outline"></mat-icon>
+      <p class="mainMenuDesc">Files</p>
+    </a>
+    <a *ngIf="!filesNative" mat-button href="/files" target="rmm6" id="filesLegacyLink"
+       matTooltip="{{ rmm6tooltip }}">
       <mat-icon svgIcon="folder-outline"></mat-icon>
       <p class="mainMenuDesc">Files</p>
     </a>
