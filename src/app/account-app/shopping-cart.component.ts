@@ -129,6 +129,12 @@ export class ShoppingCartComponent implements OnInit {
                 });
             } else {
                 this.cart.items.subscribe(items => {
+                    if (items.length == 0) {
+                        // emptying the cart! Skipping reloading no-items:
+                        this.total = 0;
+                        this.items = [];
+                        this.currency = null;
+                    }
                     this.loadProducts(items).then(loadedItems => {
                         this.itemsSubject.next(loadedItems);
                         if(piParam) {
