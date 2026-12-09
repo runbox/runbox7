@@ -1499,13 +1499,6 @@ app-calendar-event-editor-dialog p {
 
 /*** Payment ***/
 
-/** Put here instead of component CSS due to use of palette variables **/
-.limitedTimeOffer, .holidayOffer {
-    border: 1px solid mat.get-color-from-palette($rmm-default-primary);
-    padding: 1%;
-    text-align: center;
-}
-
 .limitedTimeOffer h1, .holidayOffer h1 {
     color: mat.get-color-from-palette($rmm-default-primary);
 }

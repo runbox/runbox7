@@ -44,23 +44,19 @@
             </div>
           -->
         
-        <!--
-            <div class="holidayOffer">
-            <img src="assets/giftbox2023.png" style="float: left" />
-            <h1 style="margin: 20px 0 10px 0; font-size: 40px">Special Holiday Offer</h1>
-            <h3 style="margin: 10px 0; font-weight: normal;">We're feeling extra merry this month !</h3>
-            <h4 style="margin: 20px 0 0 0">Subscribe or upgrade to the Medium plan or larger throughout December and get</h4>
-            <h1 style="margin: 10px 0 20px 0">One extra year for free!</h1>
-            <p style="margin: 0px 0 0 0">Your account will be immediately upgraded to the selected plan, and the additional time added to your existing subscrription.</p>
-            </div>
-          -->
-        
-        <a id="recommended"><h3>Our Recommended Plans</h3></a>
-        
-        <p>
-          We currently offer a 20% discount on all our main account plans when you subscribe or renew for 3 years at a time. Lock in the current price for less than the price of a glass of mead per month!
-        </p>
-        <br />
+        <div id="holidayOffer">
+          <img src="assets/payment/holiday_offer_2026.png" />
+          <br /><br />
+          <h4>Simply select any 1-year or 3-year Medium or larger plan below and proceed to payment!</h4>
+        </div>
+
+        <div>
+          <h3><a id="recommended">Our Recommended Plans</a></h3>
+          <p>
+            We currently offer a 20% discount on all our main account plans when you subscribe or renew for 3 years at a time. Lock in the current price for less than the price of a glass of mead per month!
+          </p>
+        </div>
+
         <div *ngIf="three_year_plans | async as three_year_plans; else productsLoading">
           <div *ngIf="orig_three_plans | async as orig_three_plans; else productsLoading">
             <div class="productGrid">
