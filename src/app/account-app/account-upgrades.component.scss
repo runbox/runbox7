@@ -292,7 +292,12 @@ mat-icon.limitedTimeOffer {
     line-height: 12px;
 }
 
-.holidayOffer, {
-	margin: 2% 10%;
-    padding: 20px;
+#holidayOffer {
+	margin: 3% 0%;
+    /* padding: 20px;*/
+
+    img {
+        width: 100%;
+        height: auto;
+    }
 }
