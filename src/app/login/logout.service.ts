@@ -20,14 +20,22 @@
 import { Injectable } from '@angular/core';
 import { Location } from '@angular/common';
 
+import { FilesAvailabilityService } from '../files-app/files-availability.service';
+
 @Injectable()
 export class LogoutService {
     constructor(
-        private location: Location
+        private location: Location,
+        private filesAvail: FilesAvailabilityService,
     ) {
 
     }
     logout() {
+        // Audit finding 3: a capability verdict learned in this session must
+        // not survive an auth transition -- expire it immediately. (The
+        // logout flow reloads the app anyway; the explicit expire keeps the
+        // contract honest even if that reload ever stops happening.)
+        this.filesAvail.expire();
         // logout via an iframe so that PWA does not open it in a new window/frame
         const logoutiframe: HTMLIFrameElement = document.createElement('iframe');
         logoutiframe.src = '/LOGOUT';

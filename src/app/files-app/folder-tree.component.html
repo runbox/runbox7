@@ -1,0 +1,20 @@
+<mat-tree [treeControl]="treeControl" [dataSource]="dataSource" class="folderTree">
+  <mat-tree-node *matTreeNodeDef="let node" matTreeNodePadding>
+    <button mat-icon-button disabled aria-hidden="true"></button>
+    <button mat-button class="treeFolder {{ node.path === currentPath ? 'selectedFolder' : '' }}"
+            (click)="open(node)">
+      <mat-icon svgIcon="folder-outline"></mat-icon>&nbsp;{{ node.name }}
+    </button>
+  </mat-tree-node>
+
+  <mat-tree-node *matTreeNodeDef="let node; when: hasChild" matTreeNodePadding>
+    <button mat-icon-button matTreeNodeToggle (click)="loadNode(node)"
+            [attr.aria-label]="'Toggle folder ' + node.name">
+      <mat-icon svgIcon="{{ treeControl.isExpanded(node) ? 'folder-open' : 'folder-outline' }}"></mat-icon>
+    </button>
+    <button mat-button class="treeFolder {{ node.path === currentPath ? 'selectedFolder' : '' }}"
+            (click)="open(node)">
+      {{ node.name }}
+    </button>
+  </mat-tree-node>
+</mat-tree>

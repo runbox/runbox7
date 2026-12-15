@@ -1,0 +1,64 @@
+<h2 mat-dialog-title>Attach files from your Files storage</h2>
+
+<mat-dialog-content id="filesAttachDialogContent" class="attachDialogContent">
+  <div class="attachBreadcrumbs" aria-label="Folder path">
+    <button mat-button (click)="navigate('/')" aria-label="Go to root folder" id="attachCrumbRoot">Files</button>
+    <ng-container *ngFor="let crumb of pathSegments">
+      <span class="crumbSeparator">/</span>
+      <button mat-button (click)="navigate(crumb.path)">{{ crumb.name }}</button>
+    </ng-container>
+  </div>
+
+  <div *ngIf="loading"><mat-progress-bar mode="indeterminate"></mat-progress-bar></div>
+
+  <div *ngIf="error" role="alert">{{ error }}</div>
+
+  <div *ngIf="!loading && !error && entries.length === 0" class="attachEmpty">
+    This folder contains no files to attach.
+  </div>
+
+  <table mat-table *ngIf="entries.length" [dataSource]="entries" id="filesAttachTable"
+         aria-label="Files available to attach">
+    <ng-container matColumnDef="select">
+      <th mat-header-cell *matHeaderCellDef> </th>
+      <td mat-cell *matCellDef="let entry">
+        <mat-checkbox *ngIf="!isDirectory(entry)" [checked]="selection.has(entry.path)"
+                      (click)="$event.stopPropagation()"
+                      (change)="toggleSelected(entry, $event.checked)"
+                      class="fileCheckbox"
+                      [attr.aria-label]="'Attach ' + entry.name"></mat-checkbox>
+      </td>
+    </ng-container>
+
+    <ng-container matColumnDef="name">
+      <th mat-header-cell *matHeaderCellDef> Name </th>
+      <td mat-cell *matCellDef="let entry">
+        <mat-icon svgIcon="{{ isDirectory(entry) ? 'folder-outline' : 'file-document' }}"></mat-icon>
+        {{ entry.name }}
+      </td>
+    </ng-container>
+
+    <ng-container matColumnDef="size">
+      <th mat-header-cell *matHeaderCellDef> Size </th>
+      <td mat-cell *matCellDef="let entry">{{ isDirectory(entry) ? '-' : fmt(entry.size) }}</td>
+    </ng-container>
+
+    <tr mat-header-row *matHeaderRowDef="['select', 'name', 'size']"></tr>
+    <tr mat-row *matRowDef="let row; columns: ['select', 'name', 'size'];"
+        class="fileRow attachRow" [class.rowSelected]="selection.has(row.path)"
+        (click)="rowClick(row)"></tr>
+  </table>
+
+  <mat-paginator *ngIf="total > pageSize" [length]="total" [pageSize]="pageSize"
+                 [pageIndex]="page" (page)="onPage($event)"
+                 aria-label="Select page of files"></mat-paginator>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <span class="attachCount" id="attachSelectedCount">{{ selection.size }} selected</span>
+  <span class="toolbarSpacer"></span>
+  <button mat-stroked-button id="attachCancelButton" (click)="cancel()">Cancel</button>
+  <button mat-raised-button id="attachDoneButton" [disabled]="selection.size === 0" (click)="attach()">
+    <mat-icon svgIcon="attachment"></mat-icon> Attach
+  </button>
+</mat-dialog-actions>

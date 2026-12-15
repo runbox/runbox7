@@ -32,6 +32,7 @@ import { HttpClient, HttpEventType, HttpHeaders, HttpRequest } from '@angular/co
 import { UntypedFormGroup, UntypedFormBuilder } from '@angular/forms';
 import { debounceTime, distinctUntilChanged, mergeMap } from 'rxjs/operators';
 import { DialogService } from '../dialog/dialog.service';
+import { MatLegacyDialog as MatDialog } from '@angular/material/legacy-dialog';
 import { TinyMCEPlugin } from '../rmm/plugin/tinymce.plugin';
 import { RecipientsService } from './recipients.service';
 import { isValidEmailArray } from './emailvalidator';
@@ -41,6 +42,7 @@ import { MessageListService } from '../rmmapi/messagelist.service';
 import { MessageTableRowTool} from '../messagetable/messagetablerow';
 import { DefaultPrefGroups, PreferencesService } from '../common/preferences.service';
 import { objectEqualWithKeys } from '../common/util';
+import { FilesAvailabilityService } from '../files-app/files-availability.service';
 
 declare const MailParser;
 
@@ -74,7 +76,12 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
     public savingInProgress = false;
     // public uploadprogress: number = null;
     public uploadingFiles: File[] = [];
+    public filesNative = false;
     public uploadRequest: Subscription = null;
+    // Audit round 4 (finding F5): true while one Files-attach
+    // session (picker + fetch + upload) is running; the shared
+    // upload state is single-writer.
+    private attachingFromFiles = false;
     public saved: Date = null;
     public tinymce_plugin: TinyMCEPlugin;
     public isTemplate = false;
@@ -108,9 +115,11 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
         private formBuilder: UntypedFormBuilder,
         private location: Location,
         private dialogService: DialogService,
+        private dialog: MatDialog,
         recipientservice: RecipientsService,
         public preferenceService: PreferencesService,
         private _ngZone: NgZone,
+        private filesAvail: FilesAvailabilityService,
     ) {
         this.tinymce_plugin = new TinyMCEPlugin();
         this.editorId = 'tinymceinstance_' + (ComposeComponent.tinymceinstancecount++);
@@ -126,6 +135,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
     }
 
     ngOnInit() {
+        this.filesAvail.available$.subscribe((v) => this.filesNative = v);
         if (this.model.isUnsaved()) {
             this.editing = true;
             this.isUnsaved = true;
@@ -376,7 +386,82 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
         this.submit();
     }
 
+    /** Opens the Files picker and attaches the selection to this draft. */
+    public async attachFromFilesClicked() {
+        // Audit round 4 (finding F5): the uploadRequest / uploadingFiles /
+        // uploadProgress state is shared with dropFiles() and the paste
+        // image upload: refuse while another attach session is open or an
+        // upload is in flight (same convention as the dropFiles guard).
+        if (this.attachingFromFiles) {
+            return;
+        }
+        if (this.uploadingFiles.length > 0) {
+            this.snackBar.open('An attachment upload is already in progress', 'OK');
+            return;
+        }
+        this.attachingFromFiles = true;
+        try {
+            // Lazy-loaded on purpose: the Files feature module stays a separate
+            // bundle until the user actually asks for a Files attachment.
+            const mod = await import('../files-app/files-attach-dialog.component');
+            // The continuation after a dynamic import resolves outside Angular's
+            // NgZone: re-enter it so the dialog view (and the upload progress UI)
+            // receives change detection like every other dialog in the app.
+            await this._ngZone.run(async () => {
+                const ref = this.dialog.open(mod.FilesAttachDialogComponent, {
+                    width: '600px',
+                    maxWidth: '95vw',
+                });
+                const selected: any[] = await ref.afterClosed().toPromise();
+                if (!selected) {
+                    return;
+                }
+                // Fetch every selected file first, then attach them in a single
+                // batched uploadFiles() call. Calling uploadFiles() once per file
+                // lets concurrent calls clobber the shared uploadRequest /
+                // uploadingFiles / uploadProgress state.
+                const toAttach: File[] = [];
+                for (const entry of selected) {
+                    try {
+                        const blob = await this.http.get(
+                            '/rest/v1/files/view?path=' + encodeURIComponent(entry.path),
+                            { responseType: 'blob' }
+                        ).toPromise();
+                        toAttach.push(new File([blob], entry.name, {
+                            type: blob.type || 'application/octet-stream',
+                        }));
+                    } catch (error) {
+                        this.snackBar.open(`Could not fetch "${entry.name}" from Files`, 'OK');
+                    }
+                }
+                if (toAttach.length > 0) {
+                    if (this.uploadingFiles.length > 0) {
+                        // A desk upload started while the picker was open.
+                        this.snackBar.open('An attachment upload is already in progress', 'OK');
+                        return;
+                    }
+                    this.uploadFiles(toAttach);
+                }
+            });
+        } finally {
+            this.attachingFromFiles = false;
+        }
+    }
+
     public uploadFiles(files: File[]) {
+        if (this.uploadingFiles.length > 0) {
+            // Audit round 4 (finding F5): another upload is in flight
+            // (dropFiles guards itself, the paste path does not).
+            // Refuse rather than clobber, and release a waiting
+            // finishImageUpload through its failure path.
+            this.snackBar.open('Attachments are already being uploaded', 'OK');
+            if (this.finishImageUpload) {
+                this.finishImageUpload.next('');
+                this.finishImageUpload.complete();
+                this.finishImageUpload = null;
+            }
+            return;
+        }
         this.uploadProgress.next(0);
         this.uploadingFiles = files;
         const formdata: FormData = new FormData();

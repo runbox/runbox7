@@ -23,6 +23,7 @@ import { RMMOfflineService } from '../rmmapi/rmmoffline.service';
 import { Router } from '@angular/router';
 import { LogoutService } from '../login/logout.service';
 import { RunboxMe } from '../rmmapi/rbwebmail';
+import { FilesAvailabilityService } from '../files-app/files-availability.service';
 
 @Component({
     // eslint-disable-next-line @angular-eslint/component-selector
@@ -34,12 +35,14 @@ export class HeaderToolbarComponent implements OnInit {
     rmm6tooltip = 'This area isn\'t upgraded to Runbox 7 yet and will open in a new tab';
     user_is_trial = false;
     isMainAccount: boolean;
+    filesNative = false;
 
     constructor(
         public rmmapi: RunboxWebmailAPI,
         public rmmoffline: RMMOfflineService,
         private router: Router,
-        public logoutservice: LogoutService
+        public logoutservice: LogoutService,
+        public filesAvail: FilesAvailabilityService
     ) {
          rmmapi.me.subscribe((me: RunboxMe) => {
          this.isMainAccount = !me.owner;
@@ -47,6 +50,8 @@ export class HeaderToolbarComponent implements OnInit {
     }
 
     ngOnInit() {
+        this.filesAvail.available$.subscribe((v) => this.filesNative = v);
+        this.filesAvail.check();
         this.rmmapi.me.subscribe(me => {
            this.user_is_trial = me.is_trial;
       });

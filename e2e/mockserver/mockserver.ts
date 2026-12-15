@@ -301,6 +301,20 @@ END:VCALENDAR
                 return;
             }
 
+            if (requesturl === '/ajax/upload_attachment') {
+                this.handleUploadAttachment(request, response);
+                return;
+            }
+            if (requesturl.indexOf('/rest/v1/files/') === 0) {
+                this.handleFilesEndpoint(request, response, requesturl);
+                return;
+            }
+            const attachmentendpoint = requesturl.match(/\/rest\/v1\/email\/([0-9]+)\/attachment\/([0-9]+)/);
+            if (attachmentendpoint) {
+                response.setHeader('Content-Type', 'text/plain');
+                response.end(this.attachmentContents());
+                return;
+            }
             const emailendpoint = requesturl.match(/\/rest\/v1\/email\/([0-9]+)/);
             if (emailendpoint) {
                 const mailid = parseInt(emailendpoint[1], 10);
@@ -589,6 +603,10 @@ END:VCALENDAR
         // id=14: broken email
         inboxlines.push('14	1548071425	1547830046	Inbox	1	0	0	"Test" <test@runbox.com>	' +
                 'Test2<test2@lalala.no>	Default from fix test	709	n	 ');
+
+        // id=15: email with a mock attachment (save-to-Files e2e)
+        inboxlines.push('15	1548071426	1547830047	Inbox	1	0	0	"Test" <test@runbox.com>	' +
+                'Test2<test2@lalala.no>	Attachment test	709	n	 ');
 
         return inboxlines.join('\n');
     }
@@ -997,6 +1015,491 @@ END:VCALENDAR
         });
     }
 
+    // ------ Files backend: stateful in-memory tree for the Runbox 7 Files app ------
+    // Mirrors the proposed /rest/v1/files/* REST contract (see
+    // docs/files-rest-api.openapi.yaml). The production backend is Runbox FTP-backed;
+    // this mock keeps the exact same wire format so the app code is backend-ready.
+    filesTree: { [path: string]: { type: string, mtime: number, size: number, data: any } } = null;
+
+    attachmentContents(): Buffer {
+        return Buffer.from('Mock attachment file contents for Runbox 7 e2e\n');
+    }
+
+    initFilesTree(): void {
+        const now = Math.floor(Date.now() / 1000);
+        const t: { [path: string]: { type: string, mtime: number, size: number, data: any } } = {};
+        const dir = (path: string) => t[path] = { type: 'directory', mtime: now - 3600, size: 0, data: null };
+        const file = (path: string, content: any) => {
+            const buf = Buffer.isBuffer(content) ? content : Buffer.from(String(content));
+            t[path] = { type: 'file', mtime: now - 7200, size: buf.length, data: buf };
+        };
+        dir('/');
+        dir('/Documents');
+        dir('/Photos');
+        dir('/empty');
+        dir('/many');
+        file('/welcome.txt', 'Welcome to Runbox Files!\n');
+        file('/Documents/notes.txt', 'Hello from the Runbox mock server.\nSecond line.\n');
+        file('/Documents/report.pdf', '%PDF-1.4\nmock report for e2e\n%%EOF\n');
+        file('/Documents/todo.md', '# todo\n- upload more files\n');
+        file('/Photos/vacation.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]));
+        file('/Photos/pic.png', Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]));
+        for (let i = 1; i <= 60; i++) {
+            file('/many/file' + (i < 10 ? '0' + i : i) + '.txt', 'file number ' + i + '\n');
+        }
+        this.filesTree = t;
+    }
+
+    filesSubtree(prefix: string): string[] {
+        return Object.keys(this.filesTree).filter(
+            (path) => path === prefix || path.indexOf(prefix + '/') === 0);
+    }
+
+    filesParentOf(path: string): string {
+        const idx = path.lastIndexOf('/');
+        return idx <= 0 ? '/' : path.substring(0, idx);
+    }
+
+    filesBaseName(path: string): string {
+        const idx = path.lastIndexOf('/');
+        return idx < 0 ? path : path.substring(idx + 1);
+    }
+
+    static readonly FILES_QUOTA_BYTES = 10 * 1024 * 1024;
+
+    filesUsedBytes(): number {
+        return Object.keys(this.filesTree)
+            .filter((p) => this.filesTree[p].type === 'file')
+            .reduce((sum, p) => sum + this.filesTree[p].size, 0);
+    }
+
+    filesSendError(response: any, status: number, msg: string): void {
+        response.writeHead(status, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ status: 'error', msg }));
+    }
+
+    filesSendJSON(response: any, obj: any): void {
+        response.setHeader('Content-Type', 'application/json');
+        response.end(JSON.stringify(obj));
+    }
+
+    filesValidName(name: string): boolean {
+        // Control characters are refused at write time: they end up inside
+        // response headers (Content-Disposition) and Node rejects them with
+        // ERR_INVALID_CHAR -- an uncaught crash for the whole mock server.
+        return !!name && name.indexOf('/') < 0 && name !== '.' && name !== '..'
+            && name.length < 200 && !/[\x00-\x1f\x7f]/.test(name);
+    }
+
+    // RFC 6266 header value: an ASCII-safe quoted fallback for old clients
+    // plus the exact (possibly unicode) name percent-encoded as filename*.
+    // Filtering the fallback is defense in depth -- names stored before this
+    // fix could otherwise still break the header.
+    filesDownloadDisposition(name: string): string {
+        const fallback = name.replace(/["\\\x00-\x1f\x7f\u0080-\uffff]/g, '');
+        return 'attachment; filename="' + fallback + "\"; filename*=UTF-8''" + encodeURIComponent(name);
+    }
+
+    filesJoin(dir: string, name: string): string {
+        return dir.replace(/\/+$/, '') + '/' + name;
+    }
+
+    readFilesJsonBody(request: any, callback: (body: any) => void, response: any): void {
+        let body = '';
+        request.on('readable', () => body += request.read() || '');
+        request.on('end', () => {
+            try {
+                callback(JSON.parse(body || '{}'));
+            } catch (e) {
+                this.filesSendError(response, 400, 'Invalid JSON body');
+            }
+        });
+    }
+
+    handleFilesEndpoint(request: any, response: any, requesturl: string): void {
+        if (!this.filesTree) {
+            this.initFilesTree();
+        }
+        const u = new URL(requesturl, 'http://localhost:15000');
+        const action = u.pathname.substring('/rest/v1/files/'.length);
+        const method = request.method;
+
+        if (action === 'list' && method === 'GET') {
+            const path = u.searchParams.get('path') || '/';
+            const node = this.filesTree[path];
+            if (!node || node.type !== 'directory') {
+                return this.filesSendError(response, 404, 'No such folder: ' + path);
+            }
+            const search = (u.searchParams.get('search') || '').toLowerCase();
+            let children = Object.keys(this.filesTree).filter(
+                (p) => p !== path && this.filesParentOf(p) === path);
+            if (search) {
+                children = children.filter((p) => this.filesBaseName(p).toLowerCase().indexOf(search) >= 0);
+            }
+            const sort = u.searchParams.get('sort') || 'name';
+            const order = u.searchParams.get('order') === 'desc' ? -1 : 1;
+            children.sort((a, b) => {
+                const na = this.filesTree[a], nb = this.filesTree[b];
+                // folders first, then by the requested field
+                if (na.type !== nb.type) {
+                    return na.type === 'directory' ? -1 : 1;
+                }
+                if (sort === 'size') {
+                    return order * (na.size - nb.size);
+                }
+                if (sort === 'mtime') {
+                    return order * (na.mtime - nb.mtime);
+                }
+                return order * this.filesBaseName(a).toLowerCase().localeCompare(this.filesBaseName(b).toLowerCase());
+            });
+            const offset = parseInt(u.searchParams.get('offset') || '0', 10);
+            const limit = Math.min(1000, parseInt(u.searchParams.get('limit') || '25', 10));
+            const total = children.length;
+            const entries = children.slice(offset, offset + limit).map((p) => ({
+                name: this.filesBaseName(p),
+                path: p,
+                type: this.filesTree[p].type,
+                size: this.filesTree[p].size,
+                mtime: this.filesTree[p].mtime,
+                has_children: this.filesTree[p].type === 'directory'
+                    && Object.keys(this.filesTree).some((q) => q.indexOf(p + '/') === 0),
+            }));
+            return this.filesSendJSON(response, {
+                status: 'success',
+                result: { path, entries, total, offset, limit },
+            });
+        }
+
+        if (action === 'quota' && method === 'GET') {
+            return this.filesSendJSON(response, {
+                status: 'success',
+                result: { used: this.filesUsedBytes(), quota: MockServer.FILES_QUOTA_BYTES },
+            });
+        }
+
+        if (action === 'view' || action === 'download') {
+            const path = u.searchParams.get('path') || '';
+            const node = this.filesTree[path];
+            if (!node || node.type !== 'file') {
+                return this.filesSendError(response, 404, 'No such file: ' + path);
+            }
+            const mimes: { [ext: string]: string } = {
+                txt: 'text/plain', md: 'text/plain', log: 'text/plain', json: 'application/json',
+                csv: 'text/csv', xml: 'text/xml', pdf: 'application/pdf', png: 'image/png',
+                jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+                svg: 'image/svg+xml', ics: 'text/calendar', vcf: 'text/vcard',
+            };
+            const ext = (path.lastIndexOf('.') >= 0 ? path.substring(path.lastIndexOf('.') + 1) : '').toLowerCase();
+            response.setHeader('Content-Type', mimes[ext] || 'application/octet-stream');
+            if (action === 'download') {
+                response.setHeader('Content-Disposition',
+                                   this.filesDownloadDisposition(this.filesBaseName(path)));
+            }
+            let data = node.data;
+            const range = request.headers['range'];
+            if (action === 'view' && typeof range === 'string') {
+                const m = /^bytes=(\d+)-(\d*)$/.exec(range);
+                if (m) {
+                    const buf = Buffer.isBuffer(node.data) ? node.data : Buffer.from(node.data || '');
+                    const start = parseInt(m[1], 10);
+                    const end = m[2] === '' ? buf.length - 1
+                        : Math.min(parseInt(m[2], 10), buf.length - 1);
+                    if (start <= end && start < buf.length) {
+                        response.statusCode = 206;
+                        response.setHeader('Content-Range',
+                                           'bytes ' + start + '-' + end + '/' + buf.length);
+                        data = buf.slice(start, end + 1);
+                    }
+                }
+            }
+            response.end(data);
+            return;
+        }
+
+        if (action === 'mkdir' && method === 'POST') {
+            return this.readFilesJsonBody(request, (params) => {
+                const path = params.path || '';
+                const name = this.filesBaseName(path);
+                if (!this.filesValidName(name)) {
+                    return this.filesSendError(response, 400, 'Invalid folder name');
+                }
+                const parent = this.filesTree[this.filesParentOf(path)];
+                if (!parent || parent.type !== 'directory') {
+                    return this.filesSendError(response, 404, 'Parent folder does not exist');
+                }
+                if (this.filesTree[path]) {
+                    return this.filesSendError(response, 409, 'A file with that name already exists');
+                }
+                this.filesTree[path] = { type: 'directory', mtime: Math.floor(Date.now() / 1000), size: 0, data: null };
+                this.filesSendJSON(response, { status: 'success' });
+            }, response);
+        }
+
+        if (action === 'rename' && method === 'POST') {
+            return this.readFilesJsonBody(request, (params) => {
+                const path = params.path || '';
+                const newName = params.newName || '';
+                if (!this.filesTree[path]) {
+                    return this.filesSendError(response, 404, 'No such file or folder: ' + path);
+                }
+                if (path === '/') {
+                    return this.filesSendError(response, 400, 'Cannot rename the root folder');
+                }
+                if (!this.filesValidName(newName)) {
+                    return this.filesSendError(response, 400, 'Invalid name');
+                }
+                const target = this.filesJoin(this.filesParentOf(path), newName);
+                if (this.filesTree[target]) {
+                    return this.filesSendError(response, 409, 'A file with that name already exists');
+                }
+                this.moveSubtree(path, target);
+                this.filesSendJSON(response, { status: 'success', result: { path: target } });
+            }, response);
+        }
+
+        if ((action === 'move' || action === 'copy') && method === 'POST') {
+            return this.readFilesJsonBody(request, (params) => {
+                const paths: string[] = params.paths || [];
+                const destination = params.destination || '';
+                const dest = this.filesTree[destination];
+                if (!dest || dest.type !== 'directory') {
+                    return this.filesSendError(response, 404, 'Destination folder does not exist');
+                }
+                // Validate the WHOLE batch before mutating anything, so an
+                // invalid or overlapping selection can never leave a
+                // half-applied result (atomic).
+                const claimedTargets = new Set<string>();
+                for (const path of paths) {
+                    if (!this.filesTree[path]) {
+                        return this.filesSendError(response, 404, 'No such file or folder: ' + path);
+                    }
+                    if (path === '/' || path === destination || destination.indexOf(path + '/') === 0) {
+                        return this.filesSendError(response, 400, 'Cannot move or copy a folder into itself');
+                    }
+                    if (action === 'move') {
+                        for (const other of paths) {
+                            if (other !== path && other.indexOf(path + '/') === 0) {
+                                return this.filesSendError(response, 400,
+                                    'Cannot move a folder and one of its subfolders in the same batch');
+                            }
+                        }
+                    }
+                    const target = this.filesJoin(destination, this.filesBaseName(path));
+                    if (this.filesTree[target]) {
+                        return this.filesSendError(response, 409, 'A file with that name already exists');
+                    }
+                    if (claimedTargets.has(target)) {
+                        return this.filesSendError(response, 409,
+                            'Two selected items would use the same name in the destination');
+                    }
+                    claimedTargets.add(target);
+                }
+                // Audit round 4 (F1): a copy allocates NEW bytes and must
+                // respect the quota the /quota endpoint advertises, exactly
+                // like upload does: charge the WHOLE batch -- nested
+                // folders included -- before touching the tree, so an
+                // over-quota copy changes nothing at all. A move allocates
+                // no new bytes (they are already counted).
+                if (action === 'copy') {
+                    let additional = 0;
+                    for (const path of paths) {
+                        for (const sub of this.filesSubtree(path)) {
+                            const node = this.filesTree[sub];
+                            if (node && node.type === 'file') {
+                                additional += Number(node.size) || 0;
+                            }
+                        }
+                    }
+                    if (this.filesUsedBytes() + additional > MockServer.FILES_QUOTA_BYTES) {
+                        return this.filesSendError(response, 413,
+                            'Not enough disk space (quota exceeded)');
+                    }
+                }
+                for (const path of paths) {
+                    const target = this.filesJoin(destination, this.filesBaseName(path));
+                    if (action === 'move') {
+                        this.moveSubtree(path, target);
+                    } else {
+                        this.copySubtree(path, target);
+                    }
+                }
+                this.filesSendJSON(response, { status: 'success' });
+            }, response);
+        }
+
+        if (action === 'delete' && method === 'POST') {
+            return this.readFilesJsonBody(request, (params) => {
+                const paths: string[] = params.paths || [];
+                for (const path of paths) {
+                    if (!this.filesTree[path]) {
+                        return this.filesSendError(response, 404, 'No such file or folder: ' + path);
+                    }
+                    if (path === '/') {
+                        return this.filesSendError(response, 400, 'Cannot delete the root folder');
+                    }
+                }
+                for (const path of paths) {
+                    for (const sub of this.filesSubtree(path)) {
+                        delete this.filesTree[sub];
+                    }
+                }
+                this.filesSendJSON(response, { status: 'success' });
+            }, response);
+        }
+
+        if (action === 'upload' && method === 'POST') {
+            const chunks: Buffer[] = [];
+            request.on('readable', () => {
+                let chunk;
+                while ((chunk = request.read()) !== null) {
+                    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                }
+            });
+            let aborted = false;
+            request.on('aborted', () => { aborted = true; });
+            request.on('end', () => {
+                // An interrupted client must never leave a partial file in
+                // the tree: 'end' still fires with whatever bytes arrived,
+                // and a fragment may well fit the quota -- refuse instead.
+                if (aborted) {
+                    response.destroy();
+                    return;
+                }
+                const raw = Buffer.concat(chunks);
+                const path = u.searchParams.get('path') || '/';
+                const parent = this.filesTree[path];
+                if (!parent || parent.type !== 'directory') {
+                    return this.filesSendError(response, 404, 'Target folder does not exist');
+                }
+                const contentType = String(request.headers['content-type'] || '');
+                let filename = u.searchParams.get('filename') || 'upload.bin';
+                let data = raw;
+                if (contentType.indexOf('multipart/form-data') >= 0) {
+                    const parsed = this.parseMultipartFile(raw, contentType);
+                    if (!parsed) {
+                        return this.filesSendError(response, 400, 'Malformed multipart upload');
+                    }
+                    filename = parsed.filename;
+                    data = parsed.data;
+                }
+                if (!this.filesValidName(filename)) {
+                    return this.filesSendError(response, 400, 'Invalid filename');
+                }
+                if (data.length > 25 * 1024 * 1024) {
+                    return this.filesSendError(response, 413, 'File too large');
+                }
+                // Enforce the quota this mock *advertises* from /quota: the
+                // stored total (existing tree + the new file) must fit inside
+                // it. Previously a single 25 MiB upload sailed past the 10 MiB
+                // quota and nothing accumulated, so the quota footer lied.
+                if (this.filesUsedBytes() + data.length > MockServer.FILES_QUOTA_BYTES) {
+                    return this.filesSendError(response, 413, 'Not enough disk space (quota exceeded)');
+                }
+                const target = this.filesJoin(path, filename);
+                if (this.filesTree[target]) {
+                    return this.filesSendError(response, 409, 'A file with that name already exists');
+                }
+                this.filesTree[target] = { type: 'file', mtime: Math.floor(Date.now() / 1000), size: data.length, data };
+                this.filesSendJSON(response, { status: 'success', result: { files: [filename] } });
+            });
+            return;
+        }
+
+        this.filesSendError(response, 404, 'Unknown files endpoint: ' + action);
+    }
+
+    // The composer's pre-existing attachment pipeline (not part of the
+    // Files API): stores nothing server-side, just acknowledges the
+    // upload so the draft card can render the attachment.
+    handleUploadAttachment(request: any, response: any): void {
+        const chunks = [];
+        request.on('readable', () => {
+            let chunk;
+            while ((chunk = request.read()) !== null) {
+                chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            }
+        });
+        request.on('end', () => {
+            // A single upload request may carry SEVERAL `attachment` parts
+            // (the composer batches a multi-file selection into one POST), so
+            // every part must be echoed back, in order. The old single-part
+            // parser silently dropped all but the first.
+            const parts = this.parseMultipartFileParts(
+                Buffer.concat(chunks), String(request.headers['content-type'] || ''), 'attachment');
+            const attachments = parts
+                .filter((parsed) => !!parsed.filename)
+                .map((parsed) => ({
+                    filename: parsed.filename,
+                    size: parsed.data.length,
+                    contentType: 'application/octet-stream',
+                }));
+            this.filesSendJSON(response, { status: 'success', result: { attachments } });
+        });
+    }
+
+    parseMultipartFile(raw: Buffer, contentType: string, fieldName = 'file'): { filename: string, data: Buffer } {
+        const parts = this.parseMultipartFileParts(raw, contentType, fieldName);
+        return parts.length > 0 ? parts[0] : null;
+    }
+
+    // Parses EVERY part of a multipart/form-data body whose field name is
+    // fieldName. Boundary handling follows RFC 2046: the boundary line is
+    // CRLF-delimited, a trailing "--" closes the body, and part content never
+    // includes the CRLF that precedes the next boundary.
+    parseMultipartFileParts(raw: Buffer, contentType: string, fieldName = 'file'): { filename: string, data: Buffer }[] {
+        const boundaryMatch = contentType.match(/(?:^|;)\s*boundary=([^;]+)/i);
+        if (!boundaryMatch) {
+            return [];
+        }
+        const delim = Buffer.from('--' + boundaryMatch[1].trim().replace(/^"|"$/g, ''));
+        const out: { filename: string, data: Buffer }[] = [];
+        let start = raw.indexOf(delim);
+        while (start >= 0) {
+            const partStart = start + delim.length;
+            if (raw[partStart] === 0x2d && raw[partStart + 1] === 0x2d) {
+                break; // closing "--"
+            }
+            const next = raw.indexOf(delim, partStart);
+            let partEnd = next >= 0 ? next : raw.length;
+            if (partEnd >= 2 && raw[partEnd - 2] === 0x0d && raw[partEnd - 1] === 0x0a) {
+                partEnd -= 2;
+            }
+            const part = raw.subarray(partStart, partEnd);
+            const headerEnd = part.indexOf('\r\n\r\n');
+            if (headerEnd >= 0) {
+                const headers = part.subarray(0, headerEnd).toString();
+                const nameMatch = headers.match(/name="([^"]*)"/);
+                if (nameMatch && nameMatch[1] === fieldName) {
+                    const fileMatch = headers.match(/filename="([^"]*)"/);
+                    const data = part.subarray(headerEnd + 4);
+                    out.push({ filename: fileMatch ? fileMatch[1] : 'upload.bin', data });
+                }
+            }
+            start = next;
+        }
+        return out;
+    }
+
+    moveSubtree(from: string, to: string): void {
+        for (const sub of this.filesSubtree(from)) {
+            const target = to + sub.substring(from.length);
+            this.filesTree[target] = this.filesTree[sub];
+            delete this.filesTree[sub];
+        }
+    }
+
+    copySubtree(from: string, to: string): void {
+        const now = Math.floor(Date.now() / 1000);
+        for (const sub of this.filesSubtree(from)) {
+            const node = this.filesTree[sub];
+            const target = to + sub.substring(from.length);
+            this.filesTree[target] = {
+                type: node.type, mtime: now, size: node.size,
+                data: Buffer.isBuffer(node.data) ? Buffer.from(node.data) : node.data,
+            };
+        }
+    }
+
     receipt() {
         return {
             'status': 'success',
@@ -1299,6 +1802,16 @@ END:VCALENDAR
             message_obj.result.headers['cc'] = to;
             message_obj.result.headers['subject'] = '';
             message_obj.result.mid = mailid;
+        }
+        if (mailid === 15) {
+            message_obj = JSON.parse(JSON.stringify(mail_message_obj));
+            message_obj.result.headers['subject'] = 'Attachment test';
+            message_obj.result.mid = mailid;
+            message_obj.result.attachments = [{
+                'filename': 'mock-attachment.txt',
+                'contentType': 'text/plain',
+                'size': 46,
+            }];
         }
         // This one warns, we couldnt find it!
         if (mailid === 14) {

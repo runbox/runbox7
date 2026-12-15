@@ -3,6 +3,13 @@
 
 module.exports = function (config) {
   config.set({
+    // CI hardening: headless Firefox on a 64 MB /dev/shm container needs
+    // longer silence/disconnect tolerance, and jasmine logs bloat the run.
+    browserDisconnectTolerance: 2,
+    browserDisconnectTimeout: 30000,
+    browserNoActivityTimeout: 120000,
+    pingTimeout: 120000,
+
     basePath: '',
     frameworks: ['jasmine', '@angular-devkit/build-angular'],
     plugins: [
@@ -14,7 +21,8 @@ module.exports = function (config) {
       require('@angular-devkit/build-angular/plugins/karma'),
     ],
     client:{
-      clearContext: false // leave Jasmine Spec Runner output visible in browser
+      clearContext: false, // leave Jasmine Spec Runner output visible in browser
+      captureConsole: false, // spec console noise is huge on full runs; failures still report
     },
     coverageIstanbulReporter: {
       dir: require('path').join(__dirname, 'coverage'), reports: [ 'html', 'lcovonly' ],
