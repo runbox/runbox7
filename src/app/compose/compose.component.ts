@@ -187,9 +187,9 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
               console.error('Error fetching message: ' + this.model.mid);
               console.error(err);
               if (typeof(err) === 'string') {
-                this.snackBar.open(err);
+                this.snackBar.open(err, null, { duration: 5000 });
               } else if (err.hasOwnProperty('errors')) {
-                this.snackBar.open(err.errors.join('.'));
+                this.snackBar.open(err.errors.join('.'), null, { duration: 5000 });
               }
             });
         }
@@ -435,7 +435,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
                 this.finishImageUpload.complete();
                 this.finishImageUpload = null;
             }
-            this.snackBar.open(`Error uploading attachments: ${error.statusText}`, 'OK');
+            this.snackBar.open(`Error uploading attachments: ${error.statusText}`, 'OK', { duration: 5000 });
         });
     }
 
@@ -471,7 +471,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
 
     public loadDraft(msgObj) {
         if (msgObj.errors) {
-            this.snackBar.open(msgObj.errors[0], 'Ok');
+            this.snackBar.open(msgObj.errors[0], 'Ok', { duration: 5000 });
             throw msgObj;
         }
 
@@ -538,9 +538,9 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
                   console.error('Error fetching message: ' + this.model.mid);
                   console.error(err);
                   if (typeof(err) === 'string') {
-                    this.snackBar.open(`Error opening draft for editing ${err}`, 'OK');
+                    this.snackBar.open(`Error opening draft for editing ${err}`, 'OK', { duration: 5000 });
                   } else if (err.hasOwnProperty('errors')) {
-                    this.snackBar.open(`Error opening draft for editing ${err.errors.join('.')}`, 'OK');
+                    this.snackBar.open(`Error opening draft for editing ${err.errors.join('.')}`, 'OK', { duration: 5000 });
                   }
                 });
         } else {
@@ -608,7 +608,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
     }
 
     public trashDraft() {
-        this.snackBar.open('Deleting');
+        this.snackBar.open('Deleting', null, { duration: 3000 });
         this.draftDeskservice.isEditing = -1;
         this.draftDeskservice.composingNewDraft = null;
         this.rmmapi.deleteMessages([this.model.mid]).subscribe(() => {
@@ -716,7 +716,8 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
             if (!validemails) {
                 this.snackBar.open(
                     `Error sending: ${this.saveErrorMessage}`,
-                    'Dismiss'
+                    'Dismiss',
+                    { duration: 5000 }
                 );
                 return;
             }
@@ -766,7 +767,7 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
             ), send)
                 .subscribe((res) => {
                     if (res[0] === '0') {
-                        this.snackBar.open(res[1], 'Dismiss');
+                        this.snackBar.open(res[1], 'Dismiss', { duration: 5000 });
                         this.dialogService.closeProgressDialog();
                         return;
                     }
@@ -790,7 +791,8 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
                     }
                     this.snackBar.open(
                         `Error sending: ${msg}`,
-                        'Dismiss'
+                        'Dismiss',
+                        { duration: 5000 }
                     );
                     this.savingInProgress = false;
                     this.dialogService.closeProgressDialog();

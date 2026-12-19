@@ -297,7 +297,7 @@ export class ContactDetailsComponent {
             id => this.router.navigateByUrl('/contacts/' + id)
         ).catch(err => {
             console.error(err);
-            return this.snackBar.open(err.message, 'Ok');
+            return this.snackBar.open(err.message, 'Ok', { duration: 5000 });
         });
     }
 

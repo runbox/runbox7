@@ -155,7 +155,7 @@ export class RMM7MessageActions implements MessageActions {
     // FIXME: How does the view change? close mailview, show "next" email or?
     trainSpam(params) {
         const msg = params.is_spam ? 'Reporting spam' : 'Reporting not spam';
-        this.snackBar.open(msg, 'Dismiss');
+        this.snackBar.open(msg, 'Dismiss', { duration: 3000 });
         this.updateMessages({
             messageIds: [this.mailViewerComponent.messageId],
             updateLocal: (msgIds: number[]) => {
@@ -182,11 +182,11 @@ export class RMM7MessageActions implements MessageActions {
                 const res = this.rmmapi.trainSpam({is_spam: params.is_spam, messages: msgIds});
                 res.subscribe(data => {
                     if ( data.status === 'error' ) {
-                        this.snackBar.open('There was an error with Spam functionality. Please try again.', 'Dismiss');
+                        this.snackBar.open('There was an error with Spam functionality. Please try again.', 'Dismiss', { duration: 5000 });
                     }
                 }, (err) => {
                     console.error('Error reporting spam', err);
-                    this.snackBar.open('There was an error with Spam functionality.', 'Dismiss');
+                    this.snackBar.open('There was an error with Spam functionality.', 'Dismiss', { duration: 5000 });
                 });
                 return res;
             },
@@ -202,24 +202,24 @@ export class RMM7MessageActions implements MessageActions {
 
     blockSender(param) {
         const msg = `Blocking sender: ${param}`;
-        this.snackBar.open(msg);
+        this.snackBar.open(msg, null, { duration: 3000 });
         this.rmmapi.blockSender(param).subscribe((res) => {
           if ( res.status === 'error' ) {
-            this.snackBar.open('There was an error with Sender blocking functionality. Please try again.', 'Dismiss');
+            this.snackBar.open('There was an error with Sender blocking functionality. Please try again.', 'Dismiss', { duration: 5000 });
           } else {
-            this.snackBar.open(`${param} added to Block list.`, 'Dismiss');
+            this.snackBar.open(`${param} added to Block list.`, 'Dismiss', { duration: 3000 });
           }
         });
     }
 
     allowSender(param) {
         const msg = `Allowing sender: ${param}`;
-        this.snackBar.open(msg);
+        this.snackBar.open(msg, null, { duration: 3000 });
         this.rmmapi.allowSender(param).subscribe((res) => {
           if ( res.status === 'error' ) {
-            this.snackBar.open('There was an error with Sender allowing functionality. Please try again.', 'Dismiss');
+            this.snackBar.open('There was an error with Sender allowing functionality. Please try again.', 'Dismiss', { duration: 5000 });
           } else {
-            this.snackBar.open(`${param} added to Allow list.`, 'Dismiss');
+            this.snackBar.open(`${param} added to Allow list.`, 'Dismiss', { duration: 3000 });
           }
         });
     }

@@ -92,14 +92,14 @@ export class CreditCardsComponent implements OnInit {
                     }
                 });
             },
-            _err => this.snackbar.open('Failed to add a new credit card'),
+            _err => this.snackbar.open('Failed to add a new credit card', null, { duration: 5000 }),
         );
     }
 
     makeCardDefault(card: CreditCard) {
         this.rmmapi.makeCardDefault(card.id).subscribe(
             _ => this.defaultCard = card.id,
-            _err => this.snackbar.open('Failed to set the default credit card'),
+            _err => this.snackbar.open('Failed to set the default credit card', null, { duration: 5000 }),
         );
     }
 
@@ -123,7 +123,7 @@ export class CreditCardsComponent implements OnInit {
                 );
             },
             _err => {
-                this.snackbar.open('Failed to remove credit card');
+                this.snackbar.open('Failed to remove credit card', null, { duration: 5000 });
                 card.removing = false;
             }
         );

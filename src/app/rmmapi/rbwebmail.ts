@@ -435,9 +435,9 @@ export class RunboxWebmailAPI {
                     return loc;
                 }).join('. ');
                 const error_formatted = error_msg.charAt(0).toUpperCase() + error_msg.slice(1);
-                this.snackBar.open(error_formatted, 'Dismiss');
+                this.snackBar.open(error_formatted, 'Dismiss', { duration: 5000 });
             } else {
-                this.snackBar.open('There was an unknown error and this action cannot be completed.', 'Dismiss');
+                this.snackBar.open('There was an unknown error and this action cannot be completed.', 'Dismiss', { duration: 5000 });
             }
         }
     }

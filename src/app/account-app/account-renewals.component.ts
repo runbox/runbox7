@@ -127,7 +127,7 @@ export class AccountRenewalsComponent {
                 this.router.navigateByUrl('/domainregistration?renew_domain=' + domain);
             },
             _err => {
-                this.snackbar.open('Failed to determine domain for the product. Try again later or contact Runbox Support', 'Okay');
+                this.snackbar.open('Failed to determine domain for the product. Try again later or contact Runbox Support', 'Okay', { duration: 5000 });
             },
         );
     }
@@ -175,7 +175,7 @@ export class AccountRenewalsComponent {
                     resolve(null);
                 },
                 _err => {
-                    this.snackbar.open('Failed to adjust autorenewal settings. Try again later or contact Runbox Support', 'Okay');
+                    this.snackbar.open('Failed to adjust autorenewal settings. Try again later or contact Runbox Support', 'Okay', { duration: 5000 });
                     p.changingAutorenew = undefined;
                     reject();
                 }
