@@ -538,7 +538,7 @@ END:VCALENDAR`
         );
 
         expect(sut.start.getDate()).toBe(15, 'all-day start day is 15th');
-        expect(sut.start.getUTCHours()).toBe(12, 'noon UTC hour');
+        expect(sut.start.getHours()).toBe(12, 'local noon hour');
         // DTEND 16th exclusive → inclusive end = 15th
         expect(sut.end.getDate()).toBe(15, 'all-day end day is 15th (DTEND exclusive → inclusive)');
     });
