@@ -542,4 +542,51 @@ END:VCALENDAR`
         // DTEND 16th exclusive → inclusive end = 15th
         expect(sut.end.getDate()).toBe(15, 'all-day end day is 15th (DTEND exclusive → inclusive)');
     });
+
+    // GH-1270: angular-calendar places events by their *local* date/time. An all-day event must
+    // therefore be represented as a local time on its own date (local noon), otherwise browsers in
+    // timezones ahead of UTC+12 see it on the following day, and it drops out of the Day view.
+    it('should represent all-day events at local noon of their own date (GH-1270)', () => {
+        const sut = new RunboxCalendarEvent(
+            'testcal/allday', new ICAL.Event(new ICAL.Component([
+                'vevent', [
+                    [ 'dtstart', {}, 'date',  '2021-05-15' ],
+                    [ 'dtend',   {}, 'date',  '2021-05-16' ],
+                    [ 'summary', {}, 'text',  'All-day event' ],
+                ]
+            ])),
+            ICAL.Time.fromDateString('2021-05-15'),
+            ICAL.Time.fromDateString('2021-05-16'),
+            'Europe/London'
+        );
+
+        expect(sut.allDay).toBe(true, 'event is all-day');
+        expect(sut.start.getFullYear()).toBe(2021, 'start year');
+        expect(sut.start.getMonth()).toBe(4, 'start month is May');
+        expect(sut.start.getDate()).toBe(15, 'start is on the 15th in the browser timezone');
+        expect(sut.start.getHours()).toBe(12, 'start is local noon, safe from day shifts in any timezone');
+        expect(sut.end.getDate()).toBe(15, 'end is on the 15th in the browser timezone');
+        expect(sut.end.getHours()).toBe(12, 'end is local noon, safe from day shifts in any timezone');
+    });
+
+    it('should represent multi-day all-day events at local noon of their own dates (GH-1270)', () => {
+        const sut = new RunboxCalendarEvent(
+            'testcal/allday-multi', new ICAL.Event(new ICAL.Component([
+                'vevent', [
+                    [ 'dtstart', {}, 'date',  '2021-05-30' ],
+                    [ 'dtend',   {}, 'date',  '2021-06-02' ],
+                    [ 'summary', {}, 'text',  'Multi-day all-day' ],
+                ]
+            ])),
+            ICAL.Time.fromDateString('2021-05-30'),
+            ICAL.Time.fromDateString('2021-06-02'),
+            'Europe/London'
+        );
+
+        expect([sut.start.getMonth(), sut.start.getDate(), sut.start.getHours()]).toEqual([4, 30, 12],
+            'start is local noon on May 30th');
+        // DTEND June 2nd exclusive -> inclusive end June 1st
+        expect([sut.end.getMonth(), sut.end.getDate(), sut.end.getHours()]).toEqual([5, 1, 12],
+            'end is local noon on June 1st');
+    });
 });
