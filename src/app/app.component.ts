@@ -680,7 +680,7 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
 
   public trainSpam(params) {
     const msg = params.is_spam ? 'Reporting spam' : 'Reporting not spam';
-    this.snackBar.open( msg, 'Dismiss' );
+    this.snackBar.open( msg, 'Dismiss', { duration: 3000 } );
     const unfilteredMessageIds = this.canvastable.rows.selectedMessageIds();
     // ensure valid IDs
     const messageIds = unfilteredMessageIds.filter(id => Number.isInteger(id));
@@ -716,7 +716,7 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
         const res = this.rmmapi.trainSpam({is_spam: params.is_spam, from_folder_id: currentFolderId, messages: messageIds});
         res.pipe(tap(data => {
           if ( data.status === 'error' ) {
-            this.snackBar.open('There was an error with Spam functionality. Please select the messages and try again.', 'Dismiss');
+            this.snackBar.open('There was an error with Spam functionality. Please select the messages and try again.', 'Dismiss', { duration: 5000 });
           }
         }));
         return res;
@@ -747,7 +747,7 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
   }
 
   public setReadStatus(status: boolean) {
-    this.snackBar.open('Toggling read status...');
+    this.snackBar.open('Toggling read status...', null, { duration: 3000 });
     const messageIds = this.canvastable.rows.selectedMessageIds();
 
     this.messageActionsHandler.updateMessages({
@@ -776,7 +776,7 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
   }
 
   public setFlaggedStatus(status: boolean) {
-    this.snackBar.open('Toggling flags...');
+    this.snackBar.open('Toggling flags...', null, { duration: 3000 });
     const messageIds = this.canvastable.rows.selectedMessageIds();
 
     this.messageActionsHandler.updateMessages({
@@ -851,7 +851,7 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
         // this.setMessageDisplay('messagelist', this.messagelist);
 
         this.updateTooltips();
-        this.snackBar.open('The index has been deleted from your device', 'Dismiss');
+        this.snackBar.open('The index has been deleted from your device', 'Dismiss', { duration: 3000 });
       });
     }
   }
@@ -945,7 +945,7 @@ export class AppComponent implements OnInit, AfterViewInit, CanvasTableSelectLis
       this.singlemailviewer.messageId = this.canvastable.rows.getRowMessageId(rowIndex);
 
       if (!this.mobileQuery.matches && !this.messageSubjectDragTipShown) {
-        this.snackBar.open('Tip: Drag subject to a folder to move message(s)' , 'Got it');
+        this.snackBar.open('Tip: Drag subject to a folder to move message(s)', 'Got it', { duration: 5000 });
         this.preferenceService.set(DefaultPrefGroups.Global, 'messageSubjectDragTipShown', 'true');
       }
       // FIXME: [2] is searchservice specific!

@@ -64,11 +64,11 @@ export class RMM6MessageActions implements MessageActions {
     }
 
     reportSpam() {
-        this.snackBar.open('Not yet implemented', 'OK');
+        this.snackBar.open('Not yet implemented', 'OK', { duration: 3000 });
     }
 
     notSpam() {
-        this.snackBar.open('Not yet implemented', 'OK');
+        this.snackBar.open('Not yet implemented', 'OK', { duration: 3000 });
     }
 
     flag() {
