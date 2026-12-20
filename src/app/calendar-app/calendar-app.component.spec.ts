@@ -323,4 +323,57 @@ END:VCALENDAR
         expect(first_occurence.getHours()).toBe(12, 'hour matches');
         expect(first_occurence.getMinutes()).toBe(34, 'minute matches');
     });
+
+    // GH-2040: after a manual synchronize, the events of the month currently displayed must
+    // still be generated, even when that month is not close to today (e.g. January 2027).
+    it('should keep recurring events visible in a future month after synchronizing (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 10, 30, 12, 0, 0));
+            mockData['events'] = [{ 'id': 'test-calendar/recurring2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20261207T100000\r\nDTEND:20261207T110000\r\n' +
+                  'SUMMARY:Weekly GH-2040\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' }];
+            component.calendarservice.syncCaldav(true);
+            component.viewDate = new Date(2027, 0, 15);
+            fixture.detectChanges();
+
+            const januaryOccurrences = () => fixture.debugElement.nativeElement
+                .querySelectorAll('button.calendarMonthDayEvent').length;
+            const before = januaryOccurrences();
+            expect(before).toBeGreaterThan(1, 'recurring events are shown on the January 2027 page');
+
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            expect(januaryOccurrences()).toBe(before,
+                'synchronizing keeps the same recurring events visible on the January 2027 page');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
+
+    it('should keep a non-recurring event visible in a future month after synchronizing (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 10, 30, 12, 0, 0));
+            mockData['events'] = [{ 'id': 'test-calendar/single2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270120T100000\r\nDTEND:20270120T110000\r\n' +
+                  'SUMMARY:Single GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' }];
+            component.calendarservice.syncCaldav(true);
+            component.viewDate = new Date(2027, 0, 15);
+            fixture.detectChanges();
+
+            const shown = () => Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('button.calendarMonthDayEvent'))
+                .filter((e: HTMLElement) => e.textContent.includes('Single GH-2040')).length;
+            expect(shown()).toBe(1, 'the single event is shown on the January 2027 page');
+
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            expect(shown()).toBe(1, 'synchronizing keeps the single event visible on the January 2027 page');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
 });
