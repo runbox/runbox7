@@ -50,6 +50,8 @@ export class CalendarService implements OnDestroy {
     events:       RunboxCalendarEvent[] = [];
     // Stores ICAL.Events, one per single/recurring item, with .exceptions set
     icalevents:   { id: string, event: ICAL.Event}[] = [];
+    // The period the calendar last asked events for, so reloads regenerate the displayed month.
+    private lastViewPeriod: ViewPeriod;
 
     syncTokens = {};
     syncInterval: any;
@@ -508,12 +510,15 @@ export class CalendarService implements OnDestroy {
                 this.importFromIcal(e.id, e.ical);
             });
 
-            // generate RBE events for just this set, for current month+1:
-            // TODO: what if user runs import while not looking at "today"?
-            // Returns an array of RunboxCalendarEvent objects
-            const runboxevents = this.generateEvents();
-            this.events = this.events.concat(runboxevents);
-            this.eventSubject.next(this.events);
+            // GH-2040: regenerate events for the period currently displayed, not just around today.
+            if (this.lastViewPeriod && this.icalevents.length > 0) {
+                this.updateEventList(this.lastViewPeriod);
+            } else {
+                // generate RBE events for just this set, for current month+1
+                const runboxevents = this.generateEvents();
+                this.events = this.events.concat(runboxevents);
+                this.eventSubject.next(this.events);
+            }
             this.activities.end(Activity.RefreshingEvents);
         }, e => {
             this.apiErrorHandler(e);
@@ -559,6 +564,9 @@ export class CalendarService implements OnDestroy {
     // (forward and back), generate if not
     updateEventList(viewPeriod?: ViewPeriod) {
         this.activities.begin(Activity.GeneratingEvents);
+        if (viewPeriod) {
+            this.lastViewPeriod = viewPeriod;
+        }
 
         const this_month = viewPeriod
             ? moment(viewPeriod.start).startOf('month')
