@@ -21,6 +21,7 @@ import { MessageDisplay } from '../common/messagedisplay';
 import { SearchService } from './searchservice';
 import { MessageTableRowTool} from '../messagetable/messagetablerow';
 import { CanvasTableColumn } from '../canvastable/canvastablecolumn';
+import { MailAddressInfo } from '../common/mailaddressinfo';
 
 export class SearchMessageDisplay extends MessageDisplay {
   private searchService: SearchService;
@@ -80,7 +81,8 @@ export class SearchMessageDisplay extends MessageDisplay {
         draggable: true,
         cacheKey: 'from',
         sortColumn: null,
-        getValue: (rowIndex): string => this.searchService.getDocData(this.getRowId(rowIndex)).recipients.join(', '),
+        getValue: (rowIndex): string => this.searchService.getDocData(this.getRowId(rowIndex)).recipients
+          .map((recipient) => SearchMessageDisplay.recipientDisplayName(recipient)).join(', '),
       } :
         {
           name: 'From',
@@ -214,5 +216,14 @@ export class SearchMessageDisplay extends MessageDisplay {
       });
     }
     return columns;
+  }
+
+  // GH-2029: recipients are stored as "Name" <address>; show the name, or the address if unnamed.
+  static recipientDisplayName(recipient: string): string {
+    const parsed = MailAddressInfo.parse(recipient)[0];
+    if (!parsed) {
+      return recipient;
+    }
+    return parsed.name ? parsed.name.trim() : parsed.address;
   }
 }
