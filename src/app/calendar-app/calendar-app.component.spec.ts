@@ -323,4 +323,84 @@ END:VCALENDAR
         expect(first_occurence.getHours()).toBe(12, 'hour matches');
         expect(first_occurence.getMinutes()).toBe(34, 'minute matches');
     });
+
+    // GH-1270: all-day events must appear in the all-day row of the Week and Day views,
+    // on the calendar date stored in the event, regardless of the browser timezone.
+    const alldayDay = moment().date(15).startOf('day');
+    const alldayEvents = [
+        {'id': 'test-calendar/allday-single',
+         'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:' + alldayDay.format('YYYYMMDD') +
+            '\r\nDTEND;VALUE=DATE:' + alldayDay.clone().add(1, 'day').format('YYYYMMDD') +
+            '\r\nSUMMARY:All-day GH-1270\r\nEND:VEVENT\r\nEND:VCALENDAR',
+         'calendar': 'test-calendar',
+        },
+        {'id': 'test-calendar/timed',
+         'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:' + alldayDay.format('YYYYMMDD') + 'T100000' +
+            '\r\nDTEND:' + alldayDay.format('YYYYMMDD') + 'T110000' +
+            '\r\nSUMMARY:Timed GH-1270\r\nEND:VEVENT\r\nEND:VCALENDAR',
+         'calendar': 'test-calendar',
+        },
+    ];
+
+    // Returns the header text (e.g. "TuesdayDec 15") of the column an all-day event is drawn in
+    const allDayEventColumn = (el: HTMLElement, title: string): string => {
+        const events = Array.from(el.querySelectorAll('.cal-all-day-events mwl-calendar-week-view-event')) as HTMLElement[];
+        const event = events.find(e => e.textContent.includes(title));
+        if (!event) {
+            return undefined;
+        }
+        const rect = event.getBoundingClientRect();
+        const columns = Array.from(el.querySelectorAll('.cal-all-day-events .cal-day-column')) as HTMLElement[];
+        const index = columns.findIndex(c => {
+            const cr = c.getBoundingClientRect();
+            return rect.left + rect.width / 2 >= cr.left && rect.left + rect.width / 2 < cr.right;
+        });
+        const headers = Array.from(el.querySelectorAll('mwl-calendar-week-view-header .cal-header')) as HTMLElement[];
+        return headers[index] ? headers[index].textContent.replace(/\s+/g, ' ').trim() : `column ${index}`;
+    };
+
+    const switchView = (el: HTMLElement, label: string): void => {
+        const button = (Array.from(el.querySelectorAll('button')) as HTMLElement[])
+            .find(b => b.textContent.trim() === label);
+        button.click();
+    };
+
+    it('should show all-day events on their date in the week view (GH-1270)', () => {
+        mockData['events'] = alldayEvents;
+        component.calendarservice.syncCaldav(true);
+        component.viewDate = alldayDay.toDate();
+        fixture.detectChanges();
+        const el = fixture.debugElement.nativeElement;
+
+        switchView(el, 'Week');
+        fixture.detectChanges();
+
+        expect(el.querySelector('mwl-calendar-week-view')).toBeTruthy('week view is displayed');
+        const column = allDayEventColumn(el, 'All-day GH-1270');
+        expect(column).toBeDefined('all-day event is displayed in the week view all-day row');
+        expect(column).toContain(alldayDay.format('MMM D'),
+            `all-day event is drawn in the column of its own date (${alldayDay.format('MMM D')}), got "${column}"`);
+        // Timed events must still be rendered in the hour grid, not the all-day row
+        const timed = (Array.from(el.querySelectorAll('.cal-event')) as HTMLElement[])
+            .find(e => e.textContent.includes('Timed GH-1270'));
+        expect(timed).toBeDefined('timed event is still displayed in the week view');
+        expect(timed.closest('.cal-all-day-events')).toBeNull('timed event is not in the all-day row');
+    });
+
+    it('should show all-day events in the day view of their date (GH-1270)', () => {
+        mockData['events'] = alldayEvents;
+        component.calendarservice.syncCaldav(true);
+        component.viewDate = alldayDay.toDate();
+        fixture.detectChanges();
+        const el = fixture.debugElement.nativeElement;
+
+        switchView(el, 'Day');
+        fixture.detectChanges();
+
+        expect(el.querySelector('mwl-calendar-day-view')).toBeTruthy('day view is displayed');
+        const allDay = (Array.from(el.querySelectorAll('.cal-all-day-events .cal-event')) as HTMLElement[])
+            .find(e => e.textContent.includes('All-day GH-1270'));
+        expect(allDay).toBeDefined('all-day event is displayed in the day view all-day row');
+        expect(el.textContent).toContain('Timed GH-1270', 'timed event is still displayed in the day view');
+    });
 });

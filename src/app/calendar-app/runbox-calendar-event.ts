@@ -140,12 +140,12 @@ export class RunboxCalendarEvent implements CalendarEvent {
     // angular-calendar compatibility
 
     get start(): Date {
-        // All-day events: noon UTC ensures getDate() returns correct day
-        // in every browser timezone
+        // All-day events: local noon keeps getDate() on the event's own day
+        // in every browser timezone (noon UTC becomes the next day from UTC+12)
         if (this._dtstart.isDate) {
-            return new Date(Date.UTC(
+            return new Date(
                 this._dtstart.year, this._dtstart.month - 1, this._dtstart.day, 12, 0, 0
-            ));
+            );
         }
 
         // Convert from the ICAL data's timezone to the user's display timezone
@@ -167,13 +167,13 @@ export class RunboxCalendarEvent implements CalendarEvent {
             return undefined;
         }
 
-        // All-day: subtract 1 day (DTEND exclusive → inclusive), noon UTC
+        // All-day: subtract 1 day (DTEND exclusive → inclusive), local noon
         if (this.allDay) {
             const adjustedEnd = this._dtend.clone();
             adjustedEnd.addDuration(new ICAL.Duration({ isNegative: true, days: 1 }));
-            return new Date(Date.UTC(
+            return new Date(
                 adjustedEnd.year, adjustedEnd.month - 1, adjustedEnd.day, 12, 0, 0
-            ));
+            );
         }
 
         // Timed: subtract 1 second (exclusive → inclusive), convert to account timezone
