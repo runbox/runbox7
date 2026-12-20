@@ -543,9 +543,8 @@ END:VCALENDAR`
         expect(sut.end.getDate()).toBe(15, 'all-day end day is 15th (DTEND exclusive → inclusive)');
     });
 
-    // GH-1270: angular-calendar places events by their *local* date/time. An all-day event must
-    // therefore be represented as a local time on its own date (local noon), otherwise browsers in
-    // timezones ahead of UTC+12 see it on the following day, and it drops out of the Day view.
+    // GH-1270: angular-calendar places events by their local date, so all-day events must use
+    // local noon of their own date, or browsers ahead of UTC+12 show them on the following day.
     it('should represent all-day events at local noon of their own date (GH-1270)', () => {
         const sut = new RunboxCalendarEvent(
             'testcal/allday', new ICAL.Event(new ICAL.Component([
