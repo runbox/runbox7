@@ -129,6 +129,36 @@ END:VCARD`;
         expect(sut.categories[0]).toBe('test');
     });
 
+    it('reads categories from every CATEGORIES line of a vcard', () => {
+        const vcard = [
+            'BEGIN:VCARD',
+            'VERSION:4.0',
+            'FN:Case Example',
+            'CATEGORIES:Family,Travel',
+            'CATEGORIES:Volunteer',
+            'END:VCARD',
+        ].join('\r\n');
+        const sut = Contact.fromVcard(null, vcard);
+        expect(sut.categories).toEqual(['Family', 'Travel', 'Volunteer']);
+    });
+
+    it('keeps categories from all CATEGORIES lines when a new category is added', () => {
+        const vcard = [
+            'BEGIN:VCARD',
+            'VERSION:4.0',
+            'FN:Case Example',
+            'CATEGORIES:Family,Travel',
+            'CATEGORIES:Volunteer',
+            'END:VCARD',
+        ].join('\r\n');
+        const sut = Contact.fromVcard(null, vcard);
+        sut.categories = sut.categories.concat('Imported');
+
+        expect(sut.vcard()).toContain('CATEGORIES:Family,Travel,Volunteer,Imported');
+        const reloaded = Contact.fromVcard(null, sut.vcard());
+        expect(reloaded.categories).toEqual(['Family', 'Travel', 'Volunteer', 'Imported']);
+    });
+
     it('can set address for contact', () => {
         const sut = new Contact({});
         sut.first_name = 'Peter';

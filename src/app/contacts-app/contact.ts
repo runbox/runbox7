@@ -211,8 +211,22 @@ export class Contact {
     }
 
     private getMultiValProp(name: string): string[] {
-        const prop = this.component.getFirstProperty(name);
-        return prop ? prop.getValues() : [];
+        // A vCard may repeat a property (e.g. several CATEGORIES lines), so read every occurrence.
+        const values: string[] = [];
+        for (const prop of this.component.getAllProperties(name)) {
+            const propValues = prop.getValues();
+            if (!propValues) {
+                continue;
+            }
+            for (const value of propValues) {
+                if (Array.isArray(value)) {
+                    values.push(...value);
+                } else if (value !== undefined && value !== null) {
+                    values.push(value);
+                }
+            }
+        }
+        return values;
     }
 
     private setMultiValProp(name: string, values: string[]) {
