@@ -560,6 +560,11 @@ export class CalendarService implements OnDestroy {
         });
     }
 
+    // Overview is not tied to a period, so reloads must go back to generating every event.
+    clearViewPeriod() {
+        this.lastViewPeriod = undefined;
+    }
+
     // check if we have enough events to show another month worth
     // (forward and back), generate if not
     updateEventList(viewPeriod?: ViewPeriod) {

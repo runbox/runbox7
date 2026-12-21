@@ -344,6 +344,10 @@ export class CalendarAppComponent implements OnDestroy {
 
     setView(view: RunboxCalendarView): void {
         this.view = view;
+        // Overview has no beforeViewRender, so forget the last month/week/day period here.
+        if (view === RunboxCalendarView.Overview) {
+            this.calendarservice.clearViewPeriod();
+        }
         if (this.settings.lastUsedView !== view) {
             this.settings.lastUsedView = this.view;
             this.preferenceService.set(this.prefGroup, 'calendarSettings', this.settings);
