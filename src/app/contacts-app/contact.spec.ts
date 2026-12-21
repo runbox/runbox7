@@ -311,4 +311,25 @@ END:VCARD`);
         expect(sut.vcard()).toContain('X-SHOWEXTERNALHTML:true');
         expect(sut.vcard()).toContain('settingsonly');
     });
+
+    // GH-2049: CATEGORIES may appear more than once in a vCard.
+    it('reads categories from every CATEGORIES property (GH-2049)', () => {
+        const vcf = ['BEGIN:VCARD', 'VERSION:4.0', 'FN:Case Example', 'N:Example;Case;;;',
+            'UID:urn:uuid:7b501b81-158f-4f5e-b589-c1caa6f44e72', 'EMAIL:case@example.invalid',
+            'CATEGORIES:Family,Travel', 'CATEGORIES:Volunteer', 'END:VCARD'].join('\r\n');
+        const sut = Contact.fromVcard(null, vcf);
+        expect(sut.categories).toEqual(['Family', 'Travel', 'Volunteer']);
+
+        // Adding a category, as the vCard import does, keeps the categories from later lines.
+        sut.categories = sut.categories.concat('Imported');
+        const saved = Contact.fromVcard(null, sut.vcard());
+        expect(saved.categories).toEqual(['Family', 'Travel', 'Volunteer', 'Imported']);
+    });
+
+    it('reads categories when the CATEGORIES lines are in the opposite order (GH-2049)', () => {
+        const vcf = ['BEGIN:VCARD', 'VERSION:4.0', 'FN:Case Example',
+            'CATEGORIES:Volunteer', 'CATEGORIES:Family,Travel', 'END:VCARD'].join('\r\n');
+        const sut = Contact.fromVcard(null, vcf);
+        expect(sut.categories).toEqual(['Volunteer', 'Family', 'Travel']);
+    });
 });
