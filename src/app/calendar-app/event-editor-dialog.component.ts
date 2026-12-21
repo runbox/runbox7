@@ -114,7 +114,14 @@ export class EventEditorDialogComponent {
             this.event_allDay = this.event.allDay;
 
             this.event_start = this.event.start;
-            this.event_end = this.event.end;
+            // 'end' is the display end: for timed events it is one second before the
+            // stored DTEND. The editor writes back what it shows (with seconds cleared),
+            // so start from the stored end instead, otherwise every save shortens a
+            // timed event by one minute. All-day events keep the inclusive display end,
+            // because the stored exclusive DTEND is restored on submit.
+            this.event_end = (!this.event.allDay && this.event.dtend)
+                ? moment(this.event.end).add(1, 'second').toDate()
+                : this.event.end;
             this.event_recurs = this.event.recurs;
 
             // default:
