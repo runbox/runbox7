@@ -108,22 +108,41 @@ export class DraftFormModel {
         }
 
         // If all, also add all the other To/CC folks:
-        // Guard: sometimes mailObj.to is not an array!?
-        if (all && mailObj.to && Array.isArray(mailObj.to)) {
-            ret.to = ret.to.concat(mailObj.to
-                .filter((addr) =>
-                    froms.find(fromObj => fromObj.email === addr.address) ? false : true
-                       )
-                .map((addr) => {
-                    return new MailAddressInfo(addr.name, addr.address);
-                })
-                                  );
-            if (mailObj.cc) {
+        if (all) {
+            const seenAddresses = new Set<string>();
+            ret.to.forEach(addr => seenAddresses.add(addr.address.toLowerCase()));
+
+            if (mailObj.to && Array.isArray(mailObj.to)) {
+                const extraTo = mailObj.to
+                    .filter((addr) =>
+                        !froms.some(fromObj => fromObj.email.toLowerCase() === addr.address.toLowerCase())
+                    )
+                    .filter((addr) => {
+                        const lower = addr.address.toLowerCase();
+                        if (seenAddresses.has(lower)) {
+                            return false;
+                        }
+                        seenAddresses.add(lower);
+                        return true;
+                    })
+                    .map((addr) => new MailAddressInfo(addr.name, addr.address));
+                ret.to = ret.to.concat(extraTo);
+            }
+
+            if (mailObj.cc && Array.isArray(mailObj.cc)) {
                 ret.cc = mailObj.cc
-                    .filter((addr) => froms.find(fromObj => fromObj.email === addr.address) ? false : true)
-                    .map((addr) => {
-                        return new MailAddressInfo(addr.name, addr.address);
-                    });
+                    .filter((addr) =>
+                        !froms.some(fromObj => fromObj.email.toLowerCase() === addr.address.toLowerCase())
+                    )
+                    .filter((addr) => {
+                        const lower = addr.address.toLowerCase();
+                        if (seenAddresses.has(lower)) {
+                            return false;
+                        }
+                        seenAddresses.add(lower);
+                        return true;
+                    })
+                    .map((addr) => new MailAddressInfo(addr.name, addr.address));
             }
         }
         ret.setFromForResponse(mailObj, froms);
