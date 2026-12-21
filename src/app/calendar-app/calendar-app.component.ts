@@ -344,9 +344,9 @@ export class CalendarAppComponent implements OnDestroy {
 
     setView(view: RunboxCalendarView): void {
         this.view = view;
-        // Overview has no beforeViewRender, so forget the last month/week/day period here.
+        // Overview has no beforeViewRender, so restore the default event list here.
         if (view === RunboxCalendarView.Overview) {
-            this.calendarservice.clearViewPeriod();
+            this.calendarservice.showAllEvents();
         }
         if (this.settings.lastUsedView !== view) {
             this.settings.lastUsedView = this.view;
@@ -411,7 +411,12 @@ export class CalendarAppComponent implements OnDestroy {
 
     toggleCalendar(calendar_id: string): void {
         this.calendarVisibility[calendar_id] = !this.calendarVisibility[calendar_id];
-        this.calendarservice.updateEventList(this.viewPeriod);
+        // Overview has no period, so re-filter the full event list instead of the cached one.
+        if (this.view === RunboxCalendarView.Overview) {
+            this.filterEvents();
+        } else {
+            this.calendarservice.updateEventList(this.viewPeriod);
+        }
         this.cdr.markForCheck();
     }
 

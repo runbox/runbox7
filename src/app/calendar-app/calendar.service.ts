@@ -560,9 +560,14 @@ export class CalendarService implements OnDestroy {
         });
     }
 
-    // Overview is not tied to a period, so reloads must go back to generating every event.
-    clearViewPeriod() {
+    // Overview is not tied to a period, so restore the default list with every non-recurring
+    // event, which a reload bounded to the previously displayed month may have left out.
+    showAllEvents() {
         this.lastViewPeriod = undefined;
+        if (this.icalevents.length > 0) {
+            this.events = this.generateEvents();
+            this.eventSubject.next(this.events);
+        }
     }
 
     // check if we have enough events to show another month worth
