@@ -376,4 +376,60 @@ END:VCALENDAR
             jasmine.clock().uninstall();
         }
     });
+
+    // GH-2040: Overview lists every upcoming event, so after viewing a month and switching to
+    // Overview, synchronizing must not limit the events to that previously displayed month.
+    it('should keep a far-future non-recurring event in Overview after synchronizing (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 11, 10, 12, 0, 0));
+            mockData['events'] = [];
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+
+            // View December 2026 in the month view, then switch to Overview.
+            component.viewDate = new Date(2026, 11, 15);
+            fixture.detectChanges();
+            component.setView(RunboxCalendarView.Overview);
+            fixture.detectChanges();
+
+            // An October 2027 event is added while Overview is shown (as addEvent() does).
+            const farEvent = { 'id': 'test-calendar/overview2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20271015T100000\r\nDTEND:20271015T110000\r\n' +
+                  'SUMMARY:October GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' };
+            mockData['events'] = [farEvent];
+            const vevent = new ICAL.Component(ICAL.parse(farEvent.ical)).getFirstSubcomponent('vevent');
+            const icalEvent = new ICAL.Event(vevent);
+            component.calendarservice.events.push(new RunboxCalendarEvent(
+                farEvent.id, icalEvent, icalEvent.startDate, icalEvent.endDate, 'Europe/London'));
+            component.calendarservice.eventSubject.next(component.calendarservice.events);
+            fixture.detectChanges();
+
+            const listed = () => Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('.upcomingEventCard'))
+                .filter((e: HTMLElement) => e.textContent.includes('October GH-2040')).length;
+            const generated = () => component.calendarservice.events
+                .filter(e => e.title === 'October GH-2040').length;
+            expect(listed()).toBe(1, 'the October 2027 event is listed in Overview after it is added');
+
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            expect(generated()).toBe(1, 'synchronizing in Overview keeps the October 2027 event generated');
+            expect(listed()).toBe(1, 'synchronizing in Overview keeps the October 2027 event listed');
+
+            // Switching back to the month view still regenerates the displayed month after a sync.
+            component.setView(RunboxCalendarView.Month);
+            component.viewDate = new Date(2027, 9, 15);
+            fixture.detectChanges();
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            const monthShown = Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('button.calendarMonthDayEvent'))
+                .filter((e: HTMLElement) => e.textContent.includes('October GH-2040')).length;
+            expect(monthShown).toBe(1, 'the October 2027 event is shown on the October 2027 month page after a sync');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
 });
