@@ -482,4 +482,64 @@ END:VCALENDAR
         expect(rbevents.length).toBe(4, 'Got 4 weekly events');
         expect(rbevents[0].start.getDay()).toEqual(1, 'Generates dates on a Monday');
     });
+
+    it('keeps an alternate-day recurrence on the dates expanded from DTSTART for every view period', () => {
+        const ics = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Example//Calendar//EN
+BEGIN:VEVENT
+UID:example@example.invalid
+DTSTAMP:20251201T090000Z
+SUMMARY:Team meeting
+DTSTART:20260101T090000Z
+DTEND:20260101T100000Z
+RRULE:FREQ=DAILY;INTERVAL=2
+END:VEVENT
+END:VCALENDAR`;
+
+        const marchDatesForView = (viewStart: string) => {
+            const service = new CalendarService(rmmapi, storage);
+            clearInterval(service.syncInterval);
+            service.importFromIcal('demo', ics);
+            service.updateEventList({ start: new Date(viewStart), end: new Date(viewStart), events: [] });
+            return service.events
+                .filter(e => moment.utc(e.start).year() === 2026 && moment.utc(e.start).month() === 2)
+                .map(e => moment.utc(e.start).date())
+                .sort((a, b) => a - b);
+        };
+
+        const expected = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30];
+        expect(marchDatesForView('2026-02-01T00:00:00Z')).toEqual(expected);
+        expect(marchDatesForView('2026-03-01T00:00:00Z')).toEqual(expected);
+    });
+
+    it('keeps a fortnightly recurrence on the dates expanded from DTSTART for every view period', () => {
+        const ics = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Example//Calendar//EN
+BEGIN:VEVENT
+UID:fortnightly@example.invalid
+DTSTAMP:20251201T090000Z
+SUMMARY:Team meeting
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+RRULE:FREQ=WEEKLY;INTERVAL=2
+END:VEVENT
+END:VCALENDAR`;
+
+        const marchDatesForView = (viewStart: string) => {
+            const service = new CalendarService(rmmapi, storage);
+            clearInterval(service.syncInterval);
+            service.importFromIcal('demo', ics);
+            service.updateEventList({ start: new Date(viewStart), end: new Date(viewStart), events: [] });
+            return service.events
+                .filter(e => moment.utc(e.start).year() === 2026 && moment.utc(e.start).month() === 2)
+                .map(e => moment.utc(e.start).date())
+                .sort((a, b) => a - b);
+        };
+
+        const expected = [2, 16, 30];
+        expect(marchDatesForView('2026-02-01T00:00:00Z')).toEqual(expected);
+        expect(marchDatesForView('2026-03-01T00:00:00Z')).toEqual(expected);
+    });
 });
