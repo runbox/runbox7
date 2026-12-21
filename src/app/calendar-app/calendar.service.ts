@@ -381,25 +381,19 @@ export class CalendarService implements OnDestroy {
                 }
                 return;
             }
-            // start defaults to event dtstart if undefined
-            // don't start before the event itself starts
-            // (after end is checked below)
-            const start_date_ICAL = startDate && moment(startDate).isSameOrAfter(icalevent.startDate.toJSDate())
-                ? ICAL.Time.fromJSDate(startDate) : undefined;
-
-            // in case we just got passed a generic date:
-            if (start_date_ICAL) {
-                start_date_ICAL.isDate = icalevent.startDate.isDate;
-            }
-
             // improve RRULEs if underspecified (then save!?)
             icalevent = this.fixICALEvent(icalevent);
 
-            // Now recheck the start_date_ICAL against the known
+            // Now recheck the start date against the known
             // start/end/until dates
             // And actually generate some events!
+            // The iterator always starts from the event's own DTSTART so that
+            // rules with INTERVAL keep their original phase; occurrences before
+            // the requested start date are skipped below. Starting the iterator
+            // at the view window boundary used to shift, for example, an
+            // every-two-days event by one day for each window.
             let next_time;
-            let iterator = icalevent.iterator(start_date_ICAL);
+            const iterator = icalevent.iterator();
             if (iterator.ruleIterators[0].rule.isByCount()
                 && icalevent.component.parent.hasProperty('X-RUNBOX-CALCULATED-DTEND')) {
                 const calc_end_date = ICAL.Time.fromString(icalevent.component.parent
@@ -408,14 +402,17 @@ export class CalendarService implements OnDestroy {
                     // console.log('Skipping generation as already ended');
                     return;
                 }
-                // on COUNT, generate all
-                iterator = icalevent.iterator();
             } else if (!end_date_Moment) {
                 end_date_Moment =  moment().startOf('month').add(2, 'month');
             }
+            const start_moment = startDate ? moment(startDate) : undefined;
             // keep going until we pass the end date:
             while ( ( next_time = iterator.next() )
                 && (end_date_Moment ? end_date_Moment.isAfter(next_time.toJSDate()) : true) ) {
+                if (start_moment && start_moment.isAfter(next_time.toJSDate())) {
+                    // before the requested window, keep the phase and move on
+                    continue;
+                }
                 const details = icalevent.getOccurrenceDetails(next_time);
                 events.push(
                     new RunboxCalendarEvent(id, details.item, details.startDate, details.endDate, this.me.timezone));
