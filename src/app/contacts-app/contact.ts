@@ -316,7 +316,15 @@ export class Contact {
     }
 
     get categories(): string[] {
-        return this.getMultiValProp('categories');
+        // A vCard may carry CATEGORIES more than once (RFC 6350 section 6.7.1),
+        // so collect the values of every CATEGORIES property, not just the first.
+        const values: string[] = [];
+        for (const prop of this.component.getAllProperties('categories')) {
+            for (const v of prop.getValues()) {
+                values.push(v);
+            }
+        }
+        return values;
     }
 
     set categories(value: string[]) {
