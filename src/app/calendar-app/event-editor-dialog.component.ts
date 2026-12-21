@@ -185,7 +185,7 @@ export class EventEditorDialogComponent {
                 this.event_start = moment(data['start']).hours(12).minutes(0).seconds(0).toDate();
                 this.event_end   = moment(data['start']).hours(14).minutes(0).seconds(0).toDate();
             } else {
-                const now = moment();
+                const now = moment().seconds(0).milliseconds(0);
                 this.event_start = now.toDate();
                 this.event_end   = now.add(1, 'hours').toDate();
             }
@@ -374,6 +374,12 @@ export class EventEditorDialogComponent {
 
         const dtstart = moment(this.event_start).seconds(0).milliseconds(0);
         let dtend = moment(this.event_end).seconds(0).milliseconds(0);
+
+        // The displayed end of a timed event is one second before DTEND, so round it up to
+        // keep the stored end when the dialog is saved without changing it.
+        if (!this.event_allDay && dtend.isBefore(moment(this.event_end))) {
+            dtend = dtend.add(1, 'minute');
+        }
 
         // For a user it makes sense that a 2-day-long event starts on 1st and ends on 2nd.
         // For iCalendar however, that's a 1-day event since end dates are non-inclusive.
