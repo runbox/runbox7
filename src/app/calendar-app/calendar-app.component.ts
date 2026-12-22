@@ -343,10 +343,17 @@ export class CalendarAppComponent implements OnDestroy {
     }
 
     setView(view: RunboxCalendarView): void {
+        const previousView = this.view;
         this.view = view;
         // Overview has no beforeViewRender, so restore the default event list here.
         if (view === RunboxCalendarView.Overview) {
             this.calendarservice.showAllEvents();
+        } else if (previousView === RunboxCalendarView.Overview) {
+            // Overview replaced the events, and beforeViewRender skips an unchanged period,
+            // so regenerate the displayed period here.
+            if (this.viewPeriod) {
+                this.calendarservice.updateEventList(this.viewPeriod);
+            }
         }
         if (this.settings.lastUsedView !== view) {
             this.settings.lastUsedView = this.view;

@@ -169,6 +169,8 @@ export class CalendarService implements OnDestroy {
                 console.log('Event created:', res);
                 event.id = res.id;
                 this.events.push(event);
+                // Keep the source events in step so Overview rebuilds include this event.
+                this.importFromIcal(event.id, event.toIcal());
                 this.eventSubject.next(this.events);
                 resolve(event.id);
                 this.activities.end(Activity.CreatingEvent);
@@ -209,6 +211,8 @@ export class CalendarService implements OnDestroy {
             console.log('Event deleted:', res);
             const idx = this.events.findIndex(e => e.id === id);
             this.events.splice(idx, 1);
+            // Keep the source events in step so Overview rebuilds do not restore this event.
+            this.icalevents = this.icalevents.filter(e => e.id !== id);
             this.eventSubject.next(this.events);
             this.activities.end(Activity.DeletingEvent);
         }, e => {
@@ -455,6 +459,9 @@ export class CalendarService implements OnDestroy {
                 // FIXME: ids are no longer unique!? add start time to the mix?
                 const idx = this.events.findIndex(c => c.id === event.id);
                 this.events.splice(idx, 1, event);
+                // Keep the source events in step so Overview rebuilds show the edited event.
+                this.icalevents = this.icalevents.filter(e => e.id !== event.id);
+                this.importFromIcal(event.id, event.toIcal());
                 this.eventSubject.next(this.events);
                 this.activities.end(Activity.EditingEvent);
             }, e => {
