@@ -38,11 +38,11 @@ export class ProgressSnackbarComponent {
         return ref.instance;
     }
 
-    close() {
-        this.snackbarRef.dismiss();
+    postMessage(message: string) {
+        this.progressmessage.next(message);
     }
 
-    postMessage(progressmessage: string) {
-        this.progressmessage.next(progressmessage);
+    close() {
+        this.snackbarRef.dismiss();
     }
 }
