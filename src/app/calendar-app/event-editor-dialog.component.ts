@@ -25,6 +25,7 @@ import { CalendarSettings } from './calendar-settings';
 import { RunboxCalendar } from './runbox-calendar';
 import { RunboxCalendarEvent, RecurSaveType } from './runbox-calendar-event';
 import { DeleteConfirmationDialogComponent } from './delete-confirmation-dialog.component';
+import { buildRecurrenceFormState } from './recurrence-form-state';
 
 import moment from 'moment';
 import ICAL from 'ical.js';
@@ -132,54 +133,15 @@ export class EventEditorDialogComponent {
                 this.recur_save_type = RecurSaveType.THIS_ONLY;
                 this.edit_recurrence = false;
             }
-            this.recurring_frequency = this.event.recurringFrequency;
-            this.recur_interval = this.event.recurInterval;
-            // default, maybe overridden below:
-            this.recur_by_months = ['year'];
-            // This is a list of objects with 'day' + 'numth' keys
-            // numth is only set for monthly recurrences
-            // for weekly, just list the day values
-            const setDays = this.event.recursByDay;
-            const recurs_on_weekdays = [];
+            const recurrence = buildRecurrenceFormState(this.event, this.event_start);
+            this.recurring_frequency = recurrence.recurring_frequency;
+            this.recur_interval = recurrence.recur_interval;
+            this.recur_by_months = recurrence.recur_by_months;
+            this.recur_by_monthyeardays = recurrence.recur_by_monthyeardays;
+            this.recur_by_weekdays = recurrence.recur_by_weekdays;
             this.weekdays.forEach((day) => {
-                const hasDay = setDays.find((entry) => entry['day'] === day.val);
-                if (hasDay) {
-                    day['recurs_on'] = true;
-                    if (hasDay['numth'] > 0) {
-                        this.recur_by_monthyeardays.push(hasDay['numth']);
-                    }
-                    recurs_on_weekdays.push(day.val);
-                }
+                day['recurs_on'] = recurrence.recurs_on_weekdays.includes(day.val);
             });
-            if (this.recur_by_monthyeardays.length === 0) {
-                this.recur_by_monthyeardays = ['0'];
-            }
-            this.recur_by_weekdays = recurs_on_weekdays;
-            // day(s) of the month a monthly recurs:
-            if ((this.recurring_frequency === 'MONTHLY' || this.recurring_frequency === 'YEARLY')
-                && this.event.recursByMonthDay.length > 0) {
-                this.recur_by_monthyeardays = this.event.recursByMonthDay;
-                this.recur_by_weekdays = ['day'];
-            }
-            if (this.recurring_frequency === 'YEARLY'
-                && this.event.recursByYearDay.length > 0) {
-                this.recur_by_monthyeardays = this.event.recursByYearDay;
-                this.recur_by_weekdays = ['day'];
-            }
-            if (this.recur_by_monthyeardays.length === 0) {
-                // neither, set defaults in case its changed to either of these
-                this.recur_by_monthyeardays = [this.event_start.getDate().toString()];
-            }
-            if (this.recur_by_weekdays.length === 0) {
-                this.recur_by_weekdays = ['day'];
-            }
-            // month event occurs if yearly:
-            if (this.recurring_frequency === 'YEARLY'
-                && this.event.recursByMonth.length > 0) {
-                this.recur_by_months = this.event.recursByMonth;
-            } else {
-                this.recur_by_months = [String(this.event_start.getMonth() + 1)];
-            }
         } else {
             if (data['start']) {
                 this.event_start = moment(data['start']).hours(12).minutes(0).seconds(0).toDate();
