@@ -343,7 +343,18 @@ export class CalendarAppComponent implements OnDestroy {
     }
 
     setView(view: RunboxCalendarView): void {
+        const previousView = this.view;
         this.view = view;
+        // Overview has no beforeViewRender, so restore the default event list here.
+        if (view === RunboxCalendarView.Overview) {
+            this.calendarservice.showAllEvents();
+        } else if (previousView === RunboxCalendarView.Overview) {
+            // Overview replaced the events, and beforeViewRender skips an unchanged period,
+            // so regenerate the displayed period here.
+            if (this.viewPeriod) {
+                this.calendarservice.updateEventList(this.viewPeriod);
+            }
+        }
         if (this.settings.lastUsedView !== view) {
             this.settings.lastUsedView = this.view;
             this.preferenceService.set(this.prefGroup, 'calendarSettings', this.settings);
@@ -407,7 +418,12 @@ export class CalendarAppComponent implements OnDestroy {
 
     toggleCalendar(calendar_id: string): void {
         this.calendarVisibility[calendar_id] = !this.calendarVisibility[calendar_id];
-        this.calendarservice.updateEventList(this.viewPeriod);
+        // Overview has no period, so re-filter the full event list instead of the cached one.
+        if (this.view === RunboxCalendarView.Overview) {
+            this.filterEvents();
+        } else {
+            this.calendarservice.updateEventList(this.viewPeriod);
+        }
         this.cdr.markForCheck();
     }
 

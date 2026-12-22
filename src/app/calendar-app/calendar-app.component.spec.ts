@@ -189,6 +189,9 @@ END:VCALENDAR
                     { provide: RunboxWebmailAPI, useValue: {
                         getCalendars:      (): Observable<RunboxCalendar[]> => of(mockData['calendars']),
                         getCalendarEvents: (): Observable<RunboxCalendarEvent[]> => of(mockData['events']),
+                        addCalendarEvent:  (e: RunboxCalendarEvent): Observable<any> =>
+                            of({ id: 'test-calendar/added2040' }),
+                        deleteCalendarEvent: (id: string): Observable<any> => of({}),
                         getVTimezone:      (tzname: string): Observable<string> => of(mockData['timezone']),
                         me:                    of({ uid: 1, timezone: 'Europe/London' }),
                     } },
@@ -322,5 +325,287 @@ END:VCALENDAR
         expect(first_occurence.getDate()).toBe(1, 'day matches');
         expect(first_occurence.getHours()).toBe(12, 'hour matches');
         expect(first_occurence.getMinutes()).toBe(34, 'minute matches');
+    });
+
+    // GH-2040: after a manual synchronize, the events of the month currently displayed must
+    // still be generated, even when that month is not close to today (e.g. January 2027).
+    it('should keep recurring events visible in a future month after synchronizing (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 10, 30, 12, 0, 0));
+            mockData['events'] = [{ 'id': 'test-calendar/recurring2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20261207T100000\r\nDTEND:20261207T110000\r\n' +
+                  'SUMMARY:Weekly GH-2040\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' }];
+            component.calendarservice.syncCaldav(true);
+            component.viewDate = new Date(2027, 0, 15);
+            fixture.detectChanges();
+
+            const januaryOccurrences = () => fixture.debugElement.nativeElement
+                .querySelectorAll('button.calendarMonthDayEvent').length;
+            const before = januaryOccurrences();
+            expect(before).toBeGreaterThan(1, 'recurring events are shown on the January 2027 page');
+
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            expect(januaryOccurrences()).toBe(before,
+                'synchronizing keeps the same recurring events visible on the January 2027 page');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
+
+    it('should keep a non-recurring event visible in a future month after synchronizing (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 10, 30, 12, 0, 0));
+            mockData['events'] = [{ 'id': 'test-calendar/single2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270120T100000\r\nDTEND:20270120T110000\r\n' +
+                  'SUMMARY:Single GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' }];
+            component.calendarservice.syncCaldav(true);
+            component.viewDate = new Date(2027, 0, 15);
+            fixture.detectChanges();
+
+            const shown = () => Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('button.calendarMonthDayEvent'))
+                .filter((e: HTMLElement) => e.textContent.includes('Single GH-2040')).length;
+            expect(shown()).toBe(1, 'the single event is shown on the January 2027 page');
+
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            expect(shown()).toBe(1, 'synchronizing keeps the single event visible on the January 2027 page');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
+
+    // GH-2040: Overview lists every upcoming event, so after viewing a month and switching to
+    // Overview, synchronizing must not limit the events to that previously displayed month.
+    it('should keep a far-future non-recurring event in Overview after synchronizing (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 11, 10, 12, 0, 0));
+            mockData['events'] = [];
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+
+            // View December 2026 in the month view, then switch to Overview.
+            component.viewDate = new Date(2026, 11, 15);
+            fixture.detectChanges();
+            component.setView(RunboxCalendarView.Overview);
+            fixture.detectChanges();
+
+            // An October 2027 event is added while Overview is shown (as addEvent() does).
+            const farEvent = { 'id': 'test-calendar/overview2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20271015T100000\r\nDTEND:20271015T110000\r\n' +
+                  'SUMMARY:October GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' };
+            mockData['events'] = [farEvent];
+            const vevent = new ICAL.Component(ICAL.parse(farEvent.ical)).getFirstSubcomponent('vevent');
+            const icalEvent = new ICAL.Event(vevent);
+            component.calendarservice.events.push(new RunboxCalendarEvent(
+                farEvent.id, icalEvent, icalEvent.startDate, icalEvent.endDate, 'Europe/London'));
+            component.calendarservice.eventSubject.next(component.calendarservice.events);
+            fixture.detectChanges();
+
+            const listed = () => Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('.upcomingEventCard'))
+                .filter((e: HTMLElement) => e.textContent.includes('October GH-2040')).length;
+            const generated = () => component.calendarservice.events
+                .filter(e => e.title === 'October GH-2040').length;
+            expect(listed()).toBe(1, 'the October 2027 event is listed in Overview after it is added');
+
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            expect(generated()).toBe(1, 'synchronizing in Overview keeps the October 2027 event generated');
+            expect(listed()).toBe(1, 'synchronizing in Overview keeps the October 2027 event listed');
+
+            // Switching back to the month view still regenerates the displayed month after a sync.
+            component.setView(RunboxCalendarView.Month);
+            component.viewDate = new Date(2027, 9, 15);
+            fixture.detectChanges();
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            const monthShown = Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('button.calendarMonthDayEvent'))
+                .filter((e: HTMLElement) => e.textContent.includes('October GH-2040')).length;
+            expect(monthShown).toBe(1, 'the October 2027 event is shown on the October 2027 month page after a sync');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
+    // GH-2040: Overview lists every upcoming event, including those far from the month that was
+    // displayed before, so entering Overview must restore events a month-view reload left out.
+    it('should list a far-future non-recurring event when switching to Overview after synchronizing (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 11, 10, 12, 0, 0));
+            mockData['events'] = [{ 'id': 'test-calendar/overview-enter2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20271015T100000\r\nDTEND:20271015T110000\r\n' +
+                  'SUMMARY:October enter GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' }];
+            component.calendarservice.syncCaldav(true);
+            component.viewDate = new Date(2026, 11, 15);
+            fixture.detectChanges();
+
+            // Synchronize while the December 2026 month view is displayed, then open Overview.
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            component.setView(RunboxCalendarView.Overview);
+            fixture.detectChanges();
+
+            const listed = Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('.upcomingEventCard'))
+                .filter((e: HTMLElement) => e.textContent.includes('October enter GH-2040')).length;
+            expect(listed).toBe(1, 'the October 2027 event is listed in Overview after switching from the month view');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
+
+    // GH-2040: hiding or showing a calendar in Overview must not bring back the month period
+    // displayed before, or the next synchronization drops far-future events from Overview.
+    it('should keep a far-future non-recurring event in Overview after toggling a calendar (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 11, 10, 12, 0, 0));
+            const nearEvent = { 'id': 'test-calendar/overview-toggle-near2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20261215T100000\r\nDTEND:20261215T110000\r\n' +
+                  'SUMMARY:December toggle GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' };
+            mockData['events'] = [nearEvent];
+            component.calendarservice.syncCaldav(true);
+            component.viewDate = new Date(2026, 11, 15);
+            fixture.detectChanges();
+            component.setView(RunboxCalendarView.Overview);
+            fixture.detectChanges();
+
+            // An October 2027 event is added while Overview is shown (as addEvent() does).
+            const farEvent = { 'id': 'test-calendar/overview-toggle2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20271015T100000\r\nDTEND:20271015T110000\r\n' +
+                  'SUMMARY:October toggle GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' };
+            mockData['events'] = [nearEvent, farEvent];
+            const vevent = new ICAL.Component(ICAL.parse(farEvent.ical)).getFirstSubcomponent('vevent');
+            const icalEvent = new ICAL.Event(vevent);
+            component.calendarservice.events.push(new RunboxCalendarEvent(
+                farEvent.id, icalEvent, icalEvent.startDate, icalEvent.endDate, 'Europe/London'));
+            component.calendarservice.eventSubject.next(component.calendarservice.events);
+            fixture.detectChanges();
+
+            const listed = () => Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('.upcomingEventCard'))
+                .filter((e: HTMLElement) => e.textContent.includes('October toggle GH-2040')).length;
+            expect(listed()).toBe(1, 'the October 2027 event is listed in Overview after it is added');
+
+            // Hide and show the calendar again while Overview is displayed.
+            const toggle = fixture.debugElement.nativeElement.querySelector('button.calendarToggleButton');
+            toggle.click();
+            fixture.detectChanges();
+            expect(listed()).toBe(0, 'hiding the calendar removes its event from Overview');
+            toggle.click();
+            fixture.detectChanges();
+            expect(listed()).toBe(1, 'showing the calendar again lists its October 2027 event in Overview');
+
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            expect(listed()).toBe(1, 'synchronizing after toggling keeps the October 2027 event listed in Overview');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
+    // GH-2040: returning from Overview to a month beyond the default generation horizon must
+    // regenerate that month's recurring events, even though the displayed period did not change.
+    it('should show recurring events of a future month again after returning from Overview (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 11, 10, 12, 0, 0));
+            mockData['events'] = [{ 'id': 'test-calendar/recurring-return2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20261207T100000\r\nDTEND:20261207T110000\r\n' +
+                  'SUMMARY:Weekly return GH-2040\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' }];
+            component.calendarservice.syncCaldav(true);
+            component.viewDate = new Date(2027, 9, 15);
+            fixture.detectChanges();
+
+            const octoberOccurrences = () => fixture.debugElement.nativeElement
+                .querySelectorAll('button.calendarMonthDayEvent').length;
+            const before = octoberOccurrences();
+            expect(before).toBeGreaterThan(1, 'recurring events are shown on the October 2027 page');
+
+            component.setView(RunboxCalendarView.Overview);
+            fixture.detectChanges();
+            component.setView(RunboxCalendarView.Month);
+            fixture.detectChanges();
+            expect(octoberOccurrences()).toBe(before,
+                'returning from Overview keeps the recurring events visible on the October 2027 page');
+
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+            expect(octoberOccurrences()).toBe(before,
+                'synchronizing after returning from Overview keeps the recurring events visible');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
+    // GH-2040: an event created locally is shown right away, so opening Overview before the next
+    // synchronization must keep it, even though the server list has not been reloaded yet.
+    it('should keep a locally created event in Overview before the next synchronization (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 11, 10, 12, 0, 0));
+            mockData['events'] = [{ 'id': 'test-calendar/existing2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20261215T100000\r\nDTEND:20261215T110000\r\n' +
+                  'SUMMARY:Existing GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' }];
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+
+            const vevent = new ICAL.Component(ICAL.parse(
+                'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20271015T100000\r\nDTEND:20271015T110000\r\n' +
+                'SUMMARY:Created GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR')).getFirstSubcomponent('vevent');
+            const icalEvent = new ICAL.Event(vevent);
+            const created = new RunboxCalendarEvent(
+                undefined, icalEvent, icalEvent.startDate, icalEvent.endDate, 'Europe/London');
+            created.calendar = 'test-calendar';
+            component.calendarservice.addEvent(created);
+            fixture.detectChanges();
+
+            component.setView(RunboxCalendarView.Overview);
+            fixture.detectChanges();
+            const listed = Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('.upcomingEventCard'))
+                .filter((e: HTMLElement) => e.textContent.includes('Created GH-2040')).length;
+            expect(listed).toBe(1, 'the locally created October 2027 event is listed in Overview');
+        } finally {
+            jasmine.clock().uninstall();
+        }
+    });
+
+    // GH-2040: an event deleted locally disappears right away, so opening Overview before the next
+    // synchronization must not bring it back from the events loaded earlier.
+    it('should not restore a locally deleted event in Overview before the next synchronization (GH-2040)', () => {
+        jasmine.clock().install();
+        try {
+            jasmine.clock().mockDate(new Date(2026, 11, 10, 12, 0, 0));
+            mockData['events'] = [{ 'id': 'test-calendar/deleted2040',
+              'ical': 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20271015T100000\r\nDTEND:20271015T110000\r\n' +
+                  'SUMMARY:Deleted GH-2040\r\nEND:VEVENT\r\nEND:VCALENDAR',
+              'calendar': 'test-calendar' }];
+            component.calendarservice.syncCaldav(true);
+            fixture.detectChanges();
+
+            component.calendarservice.deleteEvent('test-calendar/deleted2040');
+            fixture.detectChanges();
+            component.setView(RunboxCalendarView.Overview);
+            fixture.detectChanges();
+            const listed = Array.from<HTMLElement>(fixture.debugElement.nativeElement
+                .querySelectorAll('.upcomingEventCard'))
+                .filter((e: HTMLElement) => e.textContent.includes('Deleted GH-2040')).length;
+            expect(listed).toBe(0, 'the locally deleted October 2027 event is not listed in Overview');
+        } finally {
+            jasmine.clock().uninstall();
+        }
     });
 });

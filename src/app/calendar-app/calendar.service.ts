@@ -50,6 +50,8 @@ export class CalendarService implements OnDestroy {
     events:       RunboxCalendarEvent[] = [];
     // Stores ICAL.Events, one per single/recurring item, with .exceptions set
     icalevents:   { id: string, event: ICAL.Event}[] = [];
+    // The period the calendar last asked events for, so reloads regenerate the displayed month.
+    private lastViewPeriod: ViewPeriod;
 
     syncTokens = {};
     syncInterval: any;
@@ -167,6 +169,8 @@ export class CalendarService implements OnDestroy {
                 console.log('Event created:', res);
                 event.id = res.id;
                 this.events.push(event);
+                // Keep the source events in step so Overview rebuilds include this event.
+                this.importFromIcal(event.id, event.toIcal());
                 this.eventSubject.next(this.events);
                 resolve(event.id);
                 this.activities.end(Activity.CreatingEvent);
@@ -207,6 +211,8 @@ export class CalendarService implements OnDestroy {
             console.log('Event deleted:', res);
             const idx = this.events.findIndex(e => e.id === id);
             this.events.splice(idx, 1);
+            // Keep the source events in step so Overview rebuilds do not restore this event.
+            this.icalevents = this.icalevents.filter(e => e.id !== id);
             this.eventSubject.next(this.events);
             this.activities.end(Activity.DeletingEvent);
         }, e => {
@@ -453,6 +459,9 @@ export class CalendarService implements OnDestroy {
                 // FIXME: ids are no longer unique!? add start time to the mix?
                 const idx = this.events.findIndex(c => c.id === event.id);
                 this.events.splice(idx, 1, event);
+                // Keep the source events in step so Overview rebuilds show the edited event.
+                this.icalevents = this.icalevents.filter(e => e.id !== event.id);
+                this.importFromIcal(event.id, event.toIcal());
                 this.eventSubject.next(this.events);
                 this.activities.end(Activity.EditingEvent);
             }, e => {
@@ -508,12 +517,15 @@ export class CalendarService implements OnDestroy {
                 this.importFromIcal(e.id, e.ical);
             });
 
-            // generate RBE events for just this set, for current month+1:
-            // TODO: what if user runs import while not looking at "today"?
-            // Returns an array of RunboxCalendarEvent objects
-            const runboxevents = this.generateEvents();
-            this.events = this.events.concat(runboxevents);
-            this.eventSubject.next(this.events);
+            // GH-2040: regenerate events for the period currently displayed, not just around today.
+            if (this.lastViewPeriod && this.icalevents.length > 0) {
+                this.updateEventList(this.lastViewPeriod);
+            } else {
+                // generate RBE events for just this set, for current month+1
+                const runboxevents = this.generateEvents();
+                this.events = this.events.concat(runboxevents);
+                this.eventSubject.next(this.events);
+            }
             this.activities.end(Activity.RefreshingEvents);
         }, e => {
             this.apiErrorHandler(e);
@@ -555,10 +567,23 @@ export class CalendarService implements OnDestroy {
         });
     }
 
+    // Overview is not tied to a period, so restore the default list with every non-recurring
+    // event, which a reload bounded to the previously displayed month may have left out.
+    showAllEvents() {
+        this.lastViewPeriod = undefined;
+        if (this.icalevents.length > 0) {
+            this.events = this.generateEvents();
+            this.eventSubject.next(this.events);
+        }
+    }
+
     // check if we have enough events to show another month worth
     // (forward and back), generate if not
     updateEventList(viewPeriod?: ViewPeriod) {
         this.activities.begin(Activity.GeneratingEvents);
+        if (viewPeriod) {
+            this.lastViewPeriod = viewPeriod;
+        }
 
         const this_month = viewPeriod
             ? moment(viewPeriod.start).startOf('month')
