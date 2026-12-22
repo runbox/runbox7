@@ -41,6 +41,7 @@ import { MessageListService } from '../rmmapi/messagelist.service';
 import { MessageTableRowTool} from '../messagetable/messagetablerow';
 import { DefaultPrefGroups, PreferencesService } from '../common/preferences.service';
 import { objectEqualWithKeys } from '../common/util';
+import { clearRecipientField } from './recipient-field';
 
 declare const MailParser;
 
@@ -315,6 +316,18 @@ export class ComposeComponent implements AfterViewInit, OnDestroy, OnInit {
     }
 
     // where event is hopefully a MailAddressInfo[]
+    // Close (X) button next to the CC/BCC inputs: clear the field so it
+    // hides and no stale recipients stay in the draft (#1183).
+    public closeRecipientField(field: 'cc' | 'bcc') {
+        const visible = clearRecipientField(this.model, field);
+        if (field === 'cc') {
+            this.hasCC = visible;
+        } else {
+            this.hasBCC = visible;
+        }
+        this.formGroup.controls[field].setValue('');
+    }
+
     public onUpdateRecipient(field: string, event) {
         this.model[field] = event;
         if (field === 'cc') {
