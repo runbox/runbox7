@@ -23,10 +23,13 @@ import { MatLegacyProgressSpinnerModule as MatProgressSpinnerModule } from '@ang
 import { RouterModule } from '@angular/router';
 
 import { RunboxContactSupportComponent } from './contact-support.component';
-import { RunboxContactSupportSnackBar, RunboxContactSupportSnackBarContent } from './contact-support-snackbar.service';
+import { RunboxContactSupportSnackBar, RunboxContactSupportSnackBarContent } from './contact-support-snackbar.component';
 import { RunboxLoadingComponent } from './loading.component';
 import { BackgroundActivityIndicatorComponent } from './background-activity-indicator.component';
 import { UsageReportsService } from './usage-reports.service';
+import {
+    MAT_LEGACY_SNACK_BAR_DEFAULT_OPTIONS as MAT_SNACK_BAR_DEFAULT_OPTIONS,
+} from '@angular/material/legacy-snack-bar';
 
 @NgModule({
     imports: [
@@ -48,6 +51,9 @@ import { UsageReportsService } from './usage-reports.service';
     providers: [
         UsageReportsService,
         RunboxContactSupportSnackBar,
+        // Action messages auto-dismiss by default; explicit durations
+        // at call sites still override this (#2032).
+        { provide: MAT_SNACK_BAR_DEFAULT_OPTIONS, useValue: { duration: 5000 } },
     ],
 })
 export class RunboxCommonModule {

@@ -79,4 +79,16 @@ describe('ProgressService', () => {
         });
         expect(snackbarElement).toBeNull();
     }));
+
+    // Issue #2032: progress messages must stay open until their work
+    // finishes, so they opt out of the shared auto-dismiss default.
+    it('opens the progress snackbar without auto-dismiss', () => {
+        const snackbar: MatSnackBar = TestBed.inject(MatSnackBar);
+        const openSpy = spyOn(snackbar, 'openFromComponent').and.callThrough();
+
+        const comp = ProgressSnackbarComponent.create(snackbar);
+
+        expect(openSpy).toHaveBeenCalledWith(ProgressSnackbarComponent, { duration: 0 });
+        comp.close();
+    });
 });
