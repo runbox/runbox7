@@ -21,6 +21,7 @@ import { NgModule } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatLegacyProgressSpinnerModule as MatProgressSpinnerModule } from '@angular/material/legacy-progress-spinner';
 import { RouterModule } from '@angular/router';
+
 import { RunboxContactSupportComponent } from './contact-support.component';
 import { RunboxContactSupportSnackBar, RunboxContactSupportSnackBarContent } from './contact-support-snackbar.component';
 import { RunboxLoadingComponent } from './loading.component';
@@ -37,15 +38,15 @@ import {
         MatProgressSpinnerModule,
     ],
     declarations: [
+        BackgroundActivityIndicatorComponent,
         RunboxContactSupportComponent,
         RunboxContactSupportSnackBarContent,
         RunboxLoadingComponent,
-        BackgroundActivityIndicatorComponent,
     ],
     exports: [
+        BackgroundActivityIndicatorComponent,
         RunboxContactSupportComponent,
         RunboxLoadingComponent,
-        BackgroundActivityIndicatorComponent,
     ],
     providers: [
         UsageReportsService,
@@ -56,4 +57,5 @@ import {
     ],
 })
 export class RunboxCommonModule {
+
 }
