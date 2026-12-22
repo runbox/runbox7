@@ -25,7 +25,7 @@ import { CalendarSettings } from './calendar-settings';
 import { RunboxCalendar } from './runbox-calendar';
 import { RunboxCalendarEvent, RecurSaveType } from './runbox-calendar-event';
 import { DeleteConfirmationDialogComponent } from './delete-confirmation-dialog.component';
-import { buildRecurrenceFormState } from './recurrence-form-state';
+import { buildRecurrenceFormState, recurrenceDayOptions } from './recurrence-form-state';
 
 import moment from 'moment';
 import ICAL from 'ical.js';
@@ -171,6 +171,15 @@ export class EventEditorDialogComponent {
         this.generateMonthYearDays('MONTHLY', this.event_start);
     }
 
+    get recurrence_day_options(): any[] {
+        // Monthly/yearly weekday rules take an ordinal (1st..5th, last);
+        // day-of-month/year rules take the generated day numbers (#1324).
+        const byWeekday = this.recurring_frequency !== 'WEEKLY'
+            && this.recur_by_weekdays.length > 0
+            && this.recur_by_weekdays[0] !== 'day';
+        return recurrenceDayOptions(byWeekday, this.month_year_days);
+    }
+
     private generateMonthYearDays(repeat_type: string, when: Date) {
         const m_repeats = [{ name: 'All', val: '0', selected: false }];
         let days_to_generate = 0;
@@ -214,12 +223,19 @@ export class EventEditorDialogComponent {
     // could be Nth of month or Nth Xday of month!
     // event: MatSelectChange? (not found!)
     public updateMonthlyNth(event): void {
-        // If we're picking a weekday, can only be 1st-5th repeating
-        // (no 6ths Mondays in the month!)
-        if (this.recur_by_weekdays[0] !== 'day'
-            && (event.value.length > 1
-                || event.value.find((entry) => parseInt(entry, 10) > 5)) ) {
-            this.recur_by_weekdays = ['day'];
+        // If we're picking a weekday, only a single ordinal is valid:
+        // 0 (all), 1st-5th, or -1 (last). Anything else falls back to
+        // picking a day of the month (#1324).
+        if (this.recur_by_weekdays[0] !== 'day') {
+            const values: string[] = event.value || [];
+            const invalid = values.length > 1
+                || values.some((entry) => {
+                    const n = parseInt(entry, 10);
+                    return isNaN(n) || n > 5 || n < -1;
+                });
+            if (invalid) {
+                this.recur_by_weekdays = ['day'];
+            }
         }
         this.change_save_type = false;
     }
@@ -235,12 +251,21 @@ export class EventEditorDialogComponent {
             this.recur_by_weekdays = filtered_values;
         }
 
-        // If we're picking a weekday, can only be 1st-5th repeating
+        // If we're picking a weekday, can only be 1st-5th/last repeating
         // (no 6ths Mondays in the month!)
         if (event.value[0] !== 'day'
             && (this.recur_by_monthyeardays.length > 1
-                || parseInt(this.recur_by_monthyeardays[0], 10) > 5)) {
+                || parseInt(this.recur_by_monthyeardays[0], 10) > 5
+                || parseInt(this.recur_by_monthyeardays[0], 10) < -1)) {
             this.recur_by_monthyeardays = ['1'];
+        }
+        // Switching back to a day of the month: "All" (0) and "last" (-1)
+        // are not day numbers.
+        if (event.value.length === 1 && event.value[0] === 'day') {
+            const dayNumber = parseInt(this.recur_by_monthyeardays[0], 10);
+            if (isNaN(dayNumber) || dayNumber < 1) {
+                this.recur_by_monthyeardays = [this.event_start.getDate().toString()];
+            }
         }
         this.change_save_type = false;
     }

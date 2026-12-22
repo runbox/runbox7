@@ -13,6 +13,24 @@ import { RunboxCalendarEvent } from './runbox-calendar-event';
 
 export const WEEKDAY_VALUES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
+// Ordinal choices when a monthly/yearly rule repeats on a weekday
+// ("the 1st Friday", "the last Friday").
+export const WEEKDAY_ORDINAL_OPTIONS = [
+    { name: 'All',  val: '0',  selected: false },
+    { name: '1st',  val: '1',  selected: false },
+    { name: '2nd',  val: '2',  selected: false },
+    { name: '3rd',  val: '3',  selected: false },
+    { name: '4th',  val: '4',  selected: false },
+    { name: '5th',  val: '5',  selected: false },
+    { name: 'last', val: '-1', selected: false },
+];
+
+// Options for the "on the ... of the month" select: ordinals when the rule
+// repeats on a weekday, day numbers when it repeats on a day of the month.
+export function recurrenceDayOptions(byWeekday: boolean, monthYearDays: any[]): any[] {
+    return byWeekday ? WEEKDAY_ORDINAL_OPTIONS : monthYearDays;
+}
+
 export interface RecurrenceFormState {
     recurring_frequency: string;
     recur_interval: number;
