@@ -26,6 +26,7 @@ import { BehaviorSubject } from 'rxjs';
 })
 export class ProgressSnackbarComponent {
     progressmessage = new BehaviorSubject<string>('');
+
     snackbarRef: MatSnackBarRef<ProgressSnackbarComponent>;
 
     public static create(
@@ -41,7 +42,7 @@ export class ProgressSnackbarComponent {
         this.snackbarRef.dismiss();
     }
 
-    set(progressmessage: string) {
+    postMessage(progressmessage: string) {
         this.progressmessage.next(progressmessage);
     }
 }
