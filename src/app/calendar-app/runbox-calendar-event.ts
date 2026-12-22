@@ -550,6 +550,10 @@ export class RunboxCalendarEvent implements CalendarEvent {
                         }
                     }
                 }
+            } else {
+                // "Event repeats" was unchecked in the editor: remove the
+                // RRULE so the whole series stops recurring (issue #2054).
+                this.recurs = false;
             }
         }
     }
