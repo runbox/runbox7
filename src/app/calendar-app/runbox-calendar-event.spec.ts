@@ -208,6 +208,51 @@ describe('RunboxCalendarEvent', () => {
         expect(sut.toIcal()).toContain('BYMONTH=2', 'ical has BYMONTH params');
     });
 
+    it('clears the RRULE when an existing whole series stops repeating (#2054)', () => {
+        const ics = [
+            'BEGIN:VCALENDAR',
+            'VERSION:2.0',
+            'PRODID:-//Test//EN',
+            'BEGIN:VEVENT',
+            'UID:demo@example.invalid',
+            'DTSTAMP:20261201T000000Z',
+            'SUMMARY:Weekly sync',
+            'DTSTART:20270104T090000Z',
+            'DTEND:20270104T100000Z',
+            'RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3',
+            'END:VEVENT',
+            'END:VCALENDAR',
+        ].join('\r\n');
+        const component = new ICAL.Component(ICAL.parse(ics));
+        const vevent = new ICAL.Event(component.getFirstSubcomponent('vevent'));
+        const sut = new RunboxCalendarEvent('testcal/testev', vevent, vevent.startDate, vevent.endDate, 'UTC');
+        sut.updateEvent(
+            moment.utc('2027-01-04T09:00:00Z'),
+            moment.utc('2027-01-04T10:00:00Z'),
+            false,
+            sut.calendar,
+            RecurSaveType.ALL_OCCURENCES,
+            'Weekly sync',
+            undefined,
+            undefined,
+            false, // Event repeats unchecked
+            sut.recurringFrequency,
+            sut.recurInterval,
+            sut.recursByDay,
+            sut.recursByMonth,
+            sut.recursByMonthDay,
+        );
+        expect(sut.recurs).toBe(false, 'recurrence flag is off after saving');
+        expect(sut.toIcal()).not.toContain('RRULE', 'RRULE was removed');
+        const reparsed = new ICAL.Event(new ICAL.Component(ICAL.parse(sut.toIcal())).getFirstSubcomponent('vevent'));
+        const it = reparsed.iterator();
+        const dates = [];
+        let next = it.next();
+        while (next) { dates.push(next.toJSDate().toISOString()); next = it.next(); }
+        expect(dates.length).toBe(1, 'only the original occurrence remains');
+        expect(dates[0]).toBe('2027-01-04T09:00:00.000Z');
+    });
+
     it('should be possible to add a special case to a recurring event', () => {
         const sut = new RunboxCalendarEvent(
             'testcal/testev', new ICAL.Event(new ICAL.Component([
