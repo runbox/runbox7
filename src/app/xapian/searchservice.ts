@@ -142,7 +142,8 @@ export class SearchService {
         } else if (data['action'] === PostMessageAction.refreshContentCache) {
           this.rmmapi.deleteCachedMessageContents(data['messageId']);
         } else if (data['action'] === PostMessageAction.openProgressSnackBar) {
-          this.progressSnackBar = this.snackbar.openFromComponent(SyncProgressComponent);
+          // Sync progress stays open until dismissed explicitly (#2032).
+          this.progressSnackBar = this.snackbar.openFromComponent(SyncProgressComponent, { duration: 0 });
         } else if (data['action'] === PostMessageAction.updateProgressSnackBar) {
           this.progressSnackBar.instance.messagetextsubject.next(data['value']);
         } else if (data['action'] === PostMessageAction.closeProgressSnackBar) {
