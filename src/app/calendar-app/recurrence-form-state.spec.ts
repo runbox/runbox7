@@ -10,7 +10,7 @@
 // ---------- END RUNBOX LICENSE ----------
 
 import { RunboxCalendarEvent, RecurSaveType } from './runbox-calendar-event';
-import { buildRecurrenceFormState } from './recurrence-form-state';
+import { buildRecurrenceFormState, recurrenceDayOptions, WEEKDAY_ORDINAL_OPTIONS } from './recurrence-form-state';
 import ICAL from 'ical.js';
 import moment from 'moment';
 
@@ -47,6 +47,17 @@ describe('buildRecurrenceFormState', () => {
             eventFromIcs(lastFridayIcs.replace('BYDAY=-1FR', 'BYDAY=FR')), new Date(2027, 0, 29));
         expect(plain.recur_by_monthyeardays).toEqual(['0']);
         expect(plain.recur_by_weekdays).toEqual(['FR']);
+    });
+
+    it('offers ordinals (including last) for weekday rules and day numbers otherwise (#1324)', () => {
+        const event = eventFromIcs(lastFridayIcs);
+        const state = buildRecurrenceFormState(event, event.start);
+        const monthDays = [{ name: 'All', val: '0' }, { name: '15th', val: '15' }];
+        const weekdayOptions = recurrenceDayOptions(state.recur_by_weekdays[0] !== 'day', monthDays);
+        expect(weekdayOptions).toEqual(WEEKDAY_ORDINAL_OPTIONS);
+        expect(weekdayOptions.map((o) => o.val)).toEqual(['0', '1', '2', '3', '4', '5', '-1']);
+        expect(weekdayOptions.find((o) => o.val === '-1').name).toBe('last');
+        expect(recurrenceDayOptions(false, monthDays)).toEqual(monthDays);
     });
 
     it('saves a title-only edit of a last-Friday series back as BYDAY=-1FR (#2056)', () => {
