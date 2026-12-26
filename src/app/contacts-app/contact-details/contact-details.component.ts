@@ -22,7 +22,7 @@ import { UntypedFormArray, UntypedFormBuilder, UntypedFormGroup } from '@angular
 import { MatLegacyDialog as MatDialog } from '@angular/material/legacy-dialog';
 import { MatLegacySnackBar as MatSnackBar } from '@angular/material/legacy-snack-bar';
 import { Router, ActivatedRoute } from '@angular/router';
-import { Contact, ContactKind, AddressDetails, Address, GroupMember } from '../contact';
+import { Contact, ContactKind, AddressDetails, Address, AddressParameters, GroupMember } from '../contact';
 import { ErrorDialog, ConfirmDialog, SimpleInputDialog, SimpleInputDialogParams } from '../../dialog/dialog.module';
 import { filter } from 'rxjs/operators';
 
@@ -252,9 +252,10 @@ export class ContactDetailsComponent {
         });
     }
 
-    createAdrFG(types = []): UntypedFormGroup {
+    createAdrFG(types = [], parameters: AddressParameters = {}): UntypedFormGroup {
         return this.fb.group({
             types: this.fb.control(types),
+            parameters: this.fb.control(parameters),
             value: this.fb.group({
                 street:      this.fb.control(''),
                 city:        this.fb.control(''),
@@ -283,7 +284,11 @@ export class ContactDetailsComponent {
                 let value = ctl.value;
                 if (name === 'addresses') {
                     value = value.map(
-                        (entry: any) => new Address(entry.types, AddressDetails.fromDict(entry.value))
+                        (entry: any) => new Address(
+                            entry.types,
+                            AddressDetails.fromDict(entry.value),
+                            entry.parameters
+                        )
                     );
                 }
                 this.contact[name] = value;
