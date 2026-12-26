@@ -22,6 +22,14 @@
                 <div formGroupName="value" *ngIf="faName === 'addresses'; else notAddresses">
                     <div class="contact-details-row">
                         <mat-form-field>
+                            <input matInput formControlName="pobox" placeholder="PO box">
+                        </mat-form-field>
+                        <mat-form-field>
+                            <input matInput formControlName="extended" placeholder="Extended address">
+                        </mat-form-field>
+                    </div>
+                    <div class="contact-details-row">
+                        <mat-form-field>
                             <input matInput formControlName="street" placeholder="Street">
                         </mat-form-field>
                         <mat-form-field>
