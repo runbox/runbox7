@@ -144,6 +144,48 @@ END:VCARD`;
         expect(sut.vcard()).toContain('ADR;TYPE=home:;;test');
     });
 
+    it('keeps PREF and LABEL on an untouched address when editing a sibling', () => {
+        const c = Contact.fromVcf([
+            'BEGIN:VCARD', 'VERSION:4.0', 'FN:Sample Person',
+            'ADR;TYPE=home;PREF=1;LABEL="Front office":;;1 A St;Town;;10001;US',
+            'ADR;TYPE=work:;;2 B St;Town;;20002;US', 'END:VCARD', ''
+        ].join('\r\n'))[0];
+
+        const rows = c.toDict().addresses;
+        rows[1].value.post_code = '20003';
+        c.addresses = rows.map(r => new Address(r.types, AddressDetails.fromDict(r.value)));
+
+        expect(c.vcard()).toContain('ADR;TYPE=home;PREF=1;LABEL=Front office:;;1 A St;Town;;10001;US');
+        expect(c.vcard()).toContain('ADR;TYPE=work:;;2 B St;Town;;20003;US');
+    });
+
+    it('does not transfer PREF and LABEL when a sibling address is removed', () => {
+        const c = Contact.fromVcf([
+            'BEGIN:VCARD', 'VERSION:4.0', 'FN:Sample Person',
+            'ADR;TYPE=home;PREF=1;LABEL="Front office":;;1 A St;Town;;10001;US',
+            'ADR;TYPE=work:;;2 B St;Town;;20002;US', 'END:VCARD', ''
+        ].join('\r\n'))[0];
+
+        c.addresses = [new Address(['work'], new AddressDetails(['', '', '2 B St', 'Town', '', '20002', 'US']))];
+
+        expect(c.vcard()).not.toContain('PREF');
+        expect(c.vcard()).not.toContain('LABEL');
+        expect(c.vcard()).toContain('ADR;TYPE=work:;;2 B St;Town;;20002;US');
+    });
+
+    it('keeps PREF and LABEL on the surviving address when the other is removed', () => {
+        const c = Contact.fromVcf([
+            'BEGIN:VCARD', 'VERSION:4.0', 'FN:Sample Person',
+            'ADR;TYPE=work:;;2 B St;Town;;20002;US',
+            'ADR;TYPE=home;PREF=1;LABEL="Front office":;;1 A St;Town;;10001;US',
+            'END:VCARD', ''
+        ].join('\r\n'))[0];
+
+        c.addresses = [new Address(['home'], new AddressDetails(['', '', '1 A St', 'Town', '', '10001', 'US']))];
+
+        expect(c.vcard()).toContain('ADR;TYPE=home;PREF=1;LABEL=Front office:;;1 A St;Town;;10001;US');
+    });
+
     it('contacts are individuals by default', () => {
         const sut = new Contact({});
         expect(sut.kind).toBe(ContactKind.INVIDIDUAL);
