@@ -114,15 +114,19 @@ export class AddressDetails {
     get country():   string { return this.values[6]; }
 }
 
+export type AddressParameters = { [name: string]: string | string[] };
+
 export class Address {
     constructor(
         public types: string[],
         public value: AddressDetails,
+        // ADR parameters other than TYPE, e.g. PREF and LABEL (RFC 6350 §6.3.1)
+        public parameters?: AddressParameters,
     ) { }
 
     toDict() {
         return {
-            types:     this.types,
+            types:      this.types,
             value: {
                 pobox:     this.value.pobox,
                 extended:  this.value.extended,
@@ -131,7 +135,8 @@ export class Address {
                 region:    this.value.region,
                 post_code: this.value.post_code,
                 country:   this.value.country,
-            }
+            },
+            parameters: this.parameters || {},
         };
     }
 }
@@ -412,6 +417,37 @@ export class Contact {
         this.setMultiValPropWithTypes('url', urls);
     }
 
+    private getAddressParameters(p: ICAL.Property): AddressParameters {
+        const parameters: AddressParameters = { ...(p.toJSON()[1] || {}) };
+        delete parameters['type'];
+        return parameters;
+    }
+
+    private findAddressParameters(
+        props: ICAL.Property[],
+        address: Address,
+        matched: Set<ICAL.Property>
+    ): AddressParameters {
+        const key = JSON.stringify([
+            address.types.map(t => t.toLowerCase()),
+            address.value.values,
+        ]);
+        for (const p of props) {
+            if (matched.has(p)) {
+                continue;
+            }
+            const candidateKey = JSON.stringify([
+                this.getPropertyTypes(p),
+                p.getFirstValue(),
+            ]);
+            if (candidateKey === key) {
+                matched.add(p);
+                return this.getAddressParameters(p);
+            }
+        }
+        return {};
+    }
+
     get addresses(): Address[] {
         const props = this.component.getAllProperties('adr');
         if (props) {
@@ -419,6 +455,7 @@ export class Contact {
                 return new Address(
                     this.getPropertyTypes(p),
                     new AddressDetails(p.getFirstValue()),
+                    this.getAddressParameters(p),
                 );
             });
         } else {
@@ -427,13 +464,26 @@ export class Contact {
     }
 
     set addresses(values: Address[]) {
+        const previousProps: ICAL.Property[] = this.component.getAllProperties('adr') || [];
         if (this.component.hasProperty('adr')) {
             this.component.removeAllProperties('adr');
         }
+        const matchedProps = new Set<ICAL.Property>();
         for (const e of values) {
             const prop = this.component.addPropertyWithValue('adr', e.value.values);
             if (e.types.length > 0) {
                 prop.setParameter('type', e.types);
+            }
+            // Explicit parameters come from the edit form; otherwise match the
+            // original ADR row by types and value rather than array position, so
+            // PREF/LABEL stay with their own address when rows are edited or removed.
+            const parameters = e.parameters !== undefined
+                ? e.parameters
+                : this.findAddressParameters(previousProps, e, matchedProps);
+            for (const name of Object.keys(parameters || {})) {
+                if (name !== 'type' && parameters[name] !== undefined) {
+                    prop.setParameter(name, parameters[name]);
+                }
             }
         }
     }
