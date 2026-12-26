@@ -271,7 +271,8 @@ export class ContactsAppComponent {
             data: {
                 contacts: contacts,
                 categories: this.categories,
-                groups: this.contacts.filter(c => c.kind === ContactKind.GROUP)
+                groups: this.contacts.filter(c => c.kind === ContactKind.GROUP),
+                existingContacts: this.contacts
             }
         });
         dialogRef.afterClosed().subscribe((result: VcfImportDialogResult) => {

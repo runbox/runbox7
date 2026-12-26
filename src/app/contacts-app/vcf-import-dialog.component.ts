@@ -45,6 +45,7 @@ export class VcfImportDialogComponent {
     target_new: string;
     target_existing: string;
     contactCategories: string[] = [];
+    existingContactCount = 0;
 
     constructor(
         private dialog: MatDialog,
@@ -54,6 +55,13 @@ export class VcfImportDialogComponent {
         this.contacts   = data['contacts'];
         this.categories = data['categories'];
         this.groupsAvailable = data['groups'];
+
+        // Preview how many imported cards would be skipped by the save-time UID check.
+        // Contact.id is already lowercase, so UID case variants compare equal.
+        const existingIds = new Set<string>(
+            (data['existingContacts'] || []).map(c => c.id).filter(id => !!id)
+        );
+        this.existingContactCount = this.contacts.filter(c => !!c.id && existingIds.has(c.id)).length;
 
         const catsInContacts = {};
         for (const c of this.contacts) {

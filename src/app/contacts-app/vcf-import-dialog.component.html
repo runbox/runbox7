@@ -1,6 +1,9 @@
 <h2 mat-dialog-title>Importing {{ contacts.length }} contacts</h2>
 
 <div mat-dialog-content>
+    <p>
+        {{ existingContactCount }} of {{ contacts.length }} cards already exist in your address book and will be skipped.
+    </p>
     <div>
         <h4> Groups </h4>
         <mat-radio-group [(ngModel)]="groupChoice">
