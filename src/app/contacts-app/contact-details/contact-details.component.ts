@@ -256,6 +256,8 @@ export class ContactDetailsComponent {
         return this.fb.group({
             types: this.fb.control(types),
             value: this.fb.group({
+                pobox:       this.fb.control(''),
+                extended:    this.fb.control(''),
                 street:      this.fb.control(''),
                 city:        this.fb.control(''),
                 region:      this.fb.control(''),
