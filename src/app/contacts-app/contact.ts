@@ -567,11 +567,12 @@ export class Contact {
             this.setPropertyValue('fn', fn);
         }
 
-        // We strip any duplicated backslashes because of an ical.js bug
-        // (https://github.com/mozilla-comm/ical.js/issues/173#issuecomment-630736605).
-        // While it's technically not a proper solution, the potential to break vcards
-        // for users who actually wanted to have duplicate backslashes in them is negligible at best.
-        return this.component.toString().replace(/\\+/g, '\\');
+        // ical.js can over-escape backslashes on serialization (mozilla-comm/ical.js#173),
+        // e.g. a parsed URL value containing "\:" becomes "\\:" in toString().
+        // Collapse only those doubled escapes that are not valid vCard TEXT escapes
+        // (\n, \N, \\, \;, \,) so literal backslashes in values (like Windows paths)
+        // are preserved.
+        return this.component.toString().replace(/\\\\([^nN\\;,])/g, '\\$1');
     }
 
     constructor(properties: any) {

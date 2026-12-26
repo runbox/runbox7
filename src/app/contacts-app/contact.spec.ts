@@ -282,6 +282,24 @@ END:VCARD`);
         expect(sut.vcard()).toContain('http\\://');
     });
 
+    it('preserves literal backslashes and newlines in note values when serialized', () => {
+        const sut = new Contact({});
+        sut.full_name = 'Local Fixture';
+        // Value contains literal backslashes: C:\new\notes
+        sut.note = 'C:\\new\\notes';
+
+        const viaVcard = Contact.fromVcard('/local.vcf', sut.vcard());
+        expect(viaVcard.note).toBe(sut.note);
+
+        const viaComponent = Contact.fromVcard('/local.vcf', sut.component.toString());
+        expect(viaComponent.note).toBe(sut.note);
+
+        // A real newline must still round-trip as a line break.
+        sut.note = 'line1\nline2';
+        const viaVcardNewline = Contact.fromVcard('/local.vcf', sut.vcard());
+        expect(viaVcardNewline.note).toBe(sut.note);
+    });
+
     it('can set a birtday to arbitrary text', () => {
         const sut = new Contact({});
         sut.nickname = 'Birthday Boy';
