@@ -24,13 +24,55 @@ const EMAIL_REGEXP =
     /^(?=.{1,254}$)(?=.{1,64}@)[-!#$%&'*+/0-9=?A-Z^_`a-z{|}~]+(\.[-!#$%&'*+/0-9=?A-Z^_`a-z{|}~]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 /**
+ * Whether the string contains a comma outside a quoted section, i.e. a comma
+ * separating addresses in a list rather than one inside a quoted display
+ * name such as "Doe, John" <john@example.com>.
+ */
+function hasUnquotedComma(value: string) {
+    let inQuotes = false;
+    for (let i = 0; i < value.length; i++) {
+        const char = value[i];
+        if (char === '\\' && inQuotes) {
+            i++;
+        } else if (char === '"') {
+            inQuotes = !inQuotes;
+        } else if (char === ',' && !inQuotes) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Split an address list on commas outside quoted display names.
+ */
+function splitEmailList(emailList: string) {
+    const parts: string[] = [];
+    let inQuotes = false;
+    let start = 0;
+    for (let i = 0; i < emailList.length; i++) {
+        const char = emailList[i];
+        if (char === '\\' && inQuotes) {
+            i++;
+        } else if (char === '"') {
+            inQuotes = !inQuotes;
+        } else if (char === ',' && !inQuotes) {
+            parts.push(emailList.slice(start, i));
+            start = i + 1;
+        }
+    }
+    parts.push(emailList.slice(start));
+    return parts;
+}
+
+/**
  * Extract the email part of the input string (either plain email address or inside <>), and test it against the regexp.
  * @param email 
  */
 export function isValidEmail(email: string) {
     email = email.trim();
     const emailpartindex = email.indexOf('<');
-    if (emailpartindex >= 0 && email.indexOf('>') === email.length - 1 && email.indexOf(',') === -1) {
+    if (emailpartindex >= 0 && email.indexOf('>') === email.length - 1 && !hasUnquotedComma(email)) {
         const emailpart = email.substr(emailpartindex + 1, email.length - emailpartindex - 2);
         return EMAIL_REGEXP.test(emailpart) ? emailpart : false;
     } else {
@@ -46,7 +88,7 @@ export function isValidEmailList(emailList: string) {
     if (!emailList) {
         return false;
     }
-    return emailList.split(',').every((recipient => isValidEmail(recipient)));
+    return splitEmailList(emailList).every((recipient => isValidEmail(recipient)));
 }
 
 /**
