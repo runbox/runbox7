@@ -17,7 +17,7 @@
 // along with Runbox 7. If not, see <https://www.gnu.org/licenses/>.
 // ---------- END RUNBOX LICENSE ----------
 
-import { isValidEmail } from './emailvalidator';
+import { isValidEmail, isValidEmailList } from './emailvalidator';
 
 describe('EmailValidator', () => {
     it('Validate emails', () => {
@@ -28,5 +28,15 @@ describe('EmailValidator', () => {
         expect(isValidEmail('Test example<test@example.no>')).toBeTruthy();
         expect(isValidEmail('test@example.no')).toBeTruthy();
         expect(isValidEmail('<test@example.no>')).toBeTruthy();
+    });
+
+    it('Accept quoted display names containing a comma', () => {
+        // "Last, First" is a common display-name format; the comma is inside
+        // quotes, so this is a single valid address, not a list.
+        expect(isValidEmail('"Doe, John" <john@example.com>')).toBeTruthy();
+        expect(isValidEmail('"Doe, \\"Johnny\\" John" <john@example.com>')).toBeTruthy();
+        // A comma outside quotes still means a list, which isValidEmail rejects.
+        expect(isValidEmail('"Doe, John" <john@example.com>, jane@example.com')).toBeFalsy();
+        expect(isValidEmailList('"Doe, John" <john@example.com>, jane@example.com')).toBeTruthy();
     });
 });
