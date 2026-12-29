@@ -72,6 +72,9 @@ export class TinyMCEPlugin {
                 font_formats: 'Arial=arial,helvetica,sans-serif;Courier New=courier new,courier;Georgia=georgia,palatino;Times New Roman=times new roman,times;Trebuchet MS=trebuchet ms,geneva;Verdana=verdana,geneva',
                 image_list: (options.image_list || []),
                 menubar: (options.menubar || false),
+                sandbox_iframes: true,
+                convert_unsafe_embeds: true,
+                license_key: 'gpl',
                 setup: (options.setup),
                 init_instance_callback: (options.init_instance_callback)
             }), 0 );
